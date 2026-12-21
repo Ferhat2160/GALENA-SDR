@@ -35,6 +35,7 @@
 #include "ais_rx.h"
 #include "wide_iq.h"
 #include "mesh_rx.h"
+#include "lrpt_rx.h"
 #include "horus_rx.h"
 #include "audio_proc.h"
 #include "noise_blanker.h"
@@ -154,6 +155,7 @@ static ais_rx_t *s_ais[2];
 static wide_iq_t s_wiq;                      /* MESH: full-rate 160 kHz I/Q tap */
 static wide_iq_sample_t *s_wiq_ring;
 static mesh_rx_t *s_mesh;
+static lrpt_rx_t *s_lrpt;                    /* LRPT (heap while selected): shares the wide_iq ring, draws into s_sstv_img */
 #define WIQ_RING WIDE_IQ_RING_DEFAULT
 #define AIS_SPLIT_HZ 25000                   /* dial 162.000: A 161.975, B 162.025 */
 #define AIS_NAMES 48
@@ -309,7 +311,7 @@ static void apply_audio(void)
 /* the dial sits if_shift_khz above the tuner LO (away from the DC spike); IF offset OFF puts it on the LO */
 static uint32_t if_shift(void)
 {
-    if (s_set.mode == DM_WFM || s_set.decoder == DEC_MESH || !s_set.if_shift_on) return WFM_SHIFT_HZ;
+    if (s_set.mode == DM_WFM || s_set.decoder == DEC_MESH || s_set.decoder == DEC_LRPT || !s_set.if_shift_on) return WFM_SHIFT_HZ;
     return (uint32_t)s_set.if_shift_khz * 1000u;
 }
 
@@ -818,6 +820,112 @@ static bool mesh_start(void)
     return true;
 }
 
+/* ---- Meteor LRPT: 160 kHz I/Q -> lrpt_rx. The picture is the 8x8 blocks averaged to 2x2, the middle 320 of the
+ * 392 columns, and the newest 128 block rows (256 px) scrolling up. Colour = APID 66/65/64 as R/G/B (RGB565 updated
+ * in place); a single channel shows in grey. */
+#define LR_X0 36
+static int s_lr_top, s_lr_maxrow;
+static uint32_t s_lr_pass;
+static char s_lr_time[24];
+
+static void lrpt_clear_img(void)
+{
+    memset(s_sstv_img, 0, UI_SSTV_W * UI_SSTV_H * sizeof *s_sstv_img);
+    s_lr_top = 0; s_lr_maxrow = 0;
+    ui_sstv_rows(0, UI_SSTV_H);
+}
+
+static void lrpt_on_mcu(int apid, int row, int col, const uint8_t *px, void *u)
+{
+    (void)u;
+    if (!s_sstv_img || row < 0 || col < 0 || col >= LRPT_MCU_PER_LINE) return;
+    int sel = s_set.lrpt_chan;
+    if (sel ? apid != 63 + sel : (apid < 64 || apid > 66)) return;
+    if (row > s_lr_top + UI_SSTV_H / 2 - 1) {           /* scroll the picture up */
+        int nt = row - (UI_SSTV_H / 2 - 1), sh = (nt - s_lr_top) * 2;
+        if (sh > UI_SSTV_H) sh = UI_SSTV_H;
+        memmove(s_sstv_img, s_sstv_img + (size_t)sh * UI_SSTV_W, (size_t)(UI_SSTV_H - sh) * UI_SSTV_W * sizeof *s_sstv_img);
+        memset(s_sstv_img + (size_t)(UI_SSTV_H - sh) * UI_SSTV_W, 0, (size_t)sh * UI_SSTV_W * sizeof *s_sstv_img);
+        s_lr_top = nt;
+        ui_sstv_rows(0, UI_SSTV_H);
+    }
+    if (row < s_lr_top) return;
+    if (row > s_lr_maxrow) s_lr_maxrow = row;
+    int y0 = (row - s_lr_top) * 2, x0 = col * 2 - LR_X0;
+    for (int dy = 0; dy < 2; ++dy)
+        for (int dx = 0; dx < 2; ++dx) {
+            int x = x0 + dx;
+            if (x < 0 || x >= UI_SSTV_W) continue;
+            unsigned sum = 0;
+            for (int j = 0; j < 4; ++j)
+                for (int i = 0; i < 4; ++i) sum += px[(dy * 4 + j) * 8 + dx * 4 + i];
+            unsigned v = sum >> 4;
+            uint16_t *d = s_sstv_img + (size_t)(y0 + dy) * UI_SSTV_W + x;
+            if (sel) *d = (uint16_t)(((v & 0xf8) << 8) | ((v & 0xfc) << 3) | (v >> 3));
+            else if (apid == 66) *d = (uint16_t)((*d & 0x07ff) | ((v & 0xf8) << 8));
+            else if (apid == 65) *d = (uint16_t)((*d & 0xf81f) | ((v & 0xfc) << 3));
+            else *d = (uint16_t)((*d & 0xffe0) | (v >> 3));
+        }
+    ui_sstv_rows(y0, y0 + 2);
+}
+
+static void lrpt_on_time(int h, int m, int s, int ms, void *u)
+{
+    (void)u; (void)ms;
+    snprintf(s_lr_time, sizeof s_lr_time, "satellite %02d:%02d:%02d", h, m, s);
+}
+
+static void lrpt_stop(void)
+{
+    ui_sstv_attach(NULL);
+    free(s_lrpt); s_lrpt = NULL;
+    if (s_sstv_img && !s_sstv && !s_wefax) { free(s_sstv_img); s_sstv_img = NULL; }
+}
+
+static bool lrpt_start(void)
+{
+    lrpt_stop();
+    mesh_stop();                                      /* frees the shared I/Q ring */
+    s_lrpt = malloc(sizeof *s_lrpt);
+    s_sstv_img = s_lrpt ? calloc(UI_SSTV_W * UI_SSTV_H, sizeof *s_sstv_img) : NULL;
+    s_wiq_ring = s_sstv_img ? malloc(WIQ_RING * sizeof *s_wiq_ring) : NULL;
+    if (!s_wiq_ring) { free(s_sstv_img); s_sstv_img = NULL; free(s_lrpt); s_lrpt = NULL; return false; }
+    static const lrpt_img_cbs_t cbs = { lrpt_on_mcu, lrpt_on_time };
+    lrpt_rx_init(s_lrpt, &cbs, NULL, !s_set.lrpt_qpsk);
+    s_lr_top = 0; s_lr_maxrow = 0; s_lr_pass = 0; s_lr_time[0] = 0;
+    NVIC_DisableIRQ(DMA2_Stream5_IRQn);
+    wide_iq_attach(&s_wiq, s_wiq_ring, WIQ_RING);
+    wide_iq_flush(&s_wiq);
+    wide_iq_enable(&s_wiq, 1);
+    NVIC_EnableIRQ(DMA2_Stream5_IRQn);
+    siq_set_shifts();
+    ui_sstv_attach(s_sstv_img);
+    ui_sstv_text(0, "LRPT waiting");
+    ui_sstv_text(1, "137.100 / 137.900 MHz");
+    ui_sstv_text(2, "Meteor-M N2-3, N2-4");
+    rtt_printf("lrpt: %lu + %lu + %lu bytes of heap (decoder, picture, I/Q ring), %s\n", (unsigned long)sizeof *s_lrpt,
+               (unsigned long)(UI_SSTV_W * UI_SSTV_H * sizeof *s_sstv_img), (unsigned long)(WIQ_RING * sizeof *s_wiq_ring),
+               s_set.lrpt_qpsk ? "QPSK" : "OQPSK");
+    return true;
+}
+
+static void lrpt_status(void)
+{
+    lrpt_rx_status_t q; lrpt_rx_status(s_lrpt, &q);
+    if (q.pass != s_lr_pass) { s_lr_pass = q.pass; if (s_lr_pass > 1) lrpt_clear_img(); }
+    char t[32];
+    ui_sstv_text(0, q.locked ? "LRPT LOCKED" : q.frames_ok ? "LRPT lost" : "LRPT searching");
+    snprintf(t, sizeof t, "frames %lu ok %lu bad", (unsigned long)q.frames_ok, (unsigned long)q.frames_bad);
+    ui_sstv_text(1, t);
+    snprintf(t, sizeof t, "offset %+d Hz", q.offset_hz);
+    ui_sstv_text(2, t);
+    snprintf(t, sizeof t, "BER %d.%d%%  row %d", q.ber_permille / 10, q.ber_permille % 10, q.row);
+    ui_sstv_text(3, t);
+    snprintf(t, sizeof t, "%lu packets", (unsigned long)q.packets);
+    ui_sstv_text(4, t);
+    ui_sstv_text(5, s_lr_time);
+}
+
 static bool pocsag_start(void)
 {
     sonde_stop();
@@ -844,6 +952,7 @@ static void start_decoder(int dec)
     sstv_stop();
     wefax_stop();
     aprs_stop();
+    lrpt_stop();
     mesh_stop();
     {   /* FT8/FT4 time budget: the decoder ring holds 2.05 s of audio (agent measurement:
          * crowded FT8 slot ~1.1-2.0 s on the M7 without a budget) */
@@ -884,6 +993,7 @@ static void start_decoder(int dec)
     }
     if (dec == DEC_HORUS && !horus_start()) rtt_printf("decoder: HORUS start failed (heap)\n");
     if (dec == DEC_SONDE && !sonde_start()) rtt_printf("decoder: SONDE start failed (heap)\n");
+    if (dec == DEC_LRPT && !lrpt_start()) rtt_printf("decoder: LRPT start failed (heap)\n");
     if (dec == DEC_MESH && !mesh_start()) rtt_printf("decoder: MESH start failed (heap)\n");
     if (dec == DEC_AIS && !ais_start()) rtt_printf("decoder: AIS start failed (heap)\n");
     if (dec == DEC_APRS && !aprs_start()) rtt_printf("decoder: APRS start failed (heap)\n");
@@ -897,7 +1007,8 @@ static void start_decoder(int dec)
                dec == DEC_MESH ? "MESH (Meshtastic LongFast, receive only)" : dec == DEC_SSTV ? "SSTV (USB on HF, NFM for the ISS; tap the picture for full size)" :
                dec == DEC_WSPR ? "WSPR (2-minute slots, even minutes)" :
                dec == DEC_NAVTEX ? "NAVTEX (SITOR-B, USB with the dial 1 kHz below; BAND page 4)" :
-               dec == DEC_WEFAX ? "WEFAX (120 lpm, IOC 576, USB with the dial 1.9 kHz below; BAND page 5)" : "(not available yet)");
+               dec == DEC_WEFAX ? "WEFAX (120 lpm, IOC 576, USB with the dial 1.9 kHz below; BAND page 5)" :
+               dec == DEC_LRPT ? "LRPT (Meteor-M N2-3/N2-4, 137.900 or 137.100 MHz, raw I/Q; needs a good antenna)" : "(not available yet)");
 }
 
 #define CH(f) (!s_hw_valid || memcmp(&s_set.f, &s_hw.f, sizeof s_set.f) != 0)
@@ -965,7 +1076,7 @@ static void apply_settings(void)
     if (CH(fft_grid)) s_spec.grid_on = s_set.fft_grid;
     if (CH(wtf_gain)) s_spec.wf_gain_db = (s_set.wtf_gain - 50) * 0.4f;
     if (CH(mycall)) ftx_rx_set_mycall(s_set.mycall);
-    if (CH(decoder) || ((s_set.decoder == DEC_CW || s_set.decoder == DEC_RTTY) &&
+    if (CH(decoder) || (s_set.decoder == DEC_LRPT && CH(lrpt_qpsk)) || ((s_set.decoder == DEC_CW || s_set.decoder == DEC_RTTY) &&
                         (CH(mode) || CH(bw_lo) || CH(bw_hi) || CH(rtty_baud_i) || CH(rtty_shift_i) || CH(rtty_rev))))
         start_decoder(s_set.decoder);
     if (CH(wfm_stereo)) rx_locked(rx_set_stereo, s_set.wfm_stereo);
@@ -1526,11 +1637,17 @@ int main(void)
                 for (int lim = 0; lim < 16 && (k = sonde_iq_read(&s_siq2, sb, 512)) > 0; ++lim)
                     ais_rx_process(s_ais[1], (const int16_t *)sb, k);
         }
-        if (s_mesh && s_wiq_ring) {                      /* 160 kHz I/Q: drain the ring (102 ms deep) */
+        if ((s_mesh || s_lrpt) && s_wiq_ring) {         /* 160 kHz I/Q: drain the ring (102 ms deep) */
             __attribute__((section(".axisram"))) static int16_t wb[2 * 1024];
             size_t k;
-            for (int lim = 0; lim < 24 && (k = wide_iq_read(&s_wiq, wb, 1024)) > 0; ++lim)
-                mesh_rx_process(s_mesh, wb, k);
+            const uint32_t t0 = board_millis();
+            for (int lim = 0; lim < 24 && (k = wide_iq_read(&s_wiq, wb, 1024)) > 0; ++lim) {
+                if (s_mesh) mesh_rx_process(s_mesh, wb, k);
+                else {
+                    lrpt_rx_push_iq(s_lrpt, wb, (int)k);
+                    if (board_millis() - t0 >= 8u) break;     /* leave the screen and the touch their turn: the ring drops samples if we are slow */
+                }
+            }
         }
         if ((s_set.decoder == DEC_FT8 || s_set.decoder == DEC_FT4) && ftx_rx_decode_pending()) {
             s_st.decoder_busy = true; ui_draw();
@@ -1588,6 +1705,7 @@ int main(void)
         /* status values */
         if (now_ms - last_status >= 250) {
             last_status = now_ms;
+            if (s_lrpt) lrpt_status();
             if (s_sstv) {
                 sstv_rx_status_t q; sstv_rx_get_status(s_sstv, &q);
                 char t[32];
@@ -1859,6 +1977,12 @@ int main(void)
                            rs41_rx_locked(s_rs41) ? "LOCKED" : "searching", (double)rs41_rx_freq_offset_hz(s_rs41),
                            (unsigned long)st.syncs, (unsigned long)st.frames_ok, (unsigned long)st.frames_bad,
                            (unsigned long)sonde_iq_take_overruns(&s_siq), (unsigned long)sonde_iq_take_clipped(&s_siq));
+            }
+            if (s_lrpt) {
+                lrpt_rx_status_t q; lrpt_rx_status(s_lrpt, &q);
+                rtt_printf("lrpt: %s, offset %+d Hz, frames ok %lu bad %lu, BER %d/1000, packets %lu, row %d, ring overruns %lu\n",
+                           q.locked ? "LOCKED" : "searching", q.offset_hz, (unsigned long)q.frames_ok, (unsigned long)q.frames_bad,
+                           q.ber_permille, (unsigned long)q.packets, q.row, (unsigned long)wide_iq_take_overruns(&s_wiq));
             }
             if (s_mesh) {
                 lora_rx_stats_t q; lora_rx_get_stats(mesh_rx_phy(s_mesh), &q);

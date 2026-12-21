@@ -88,6 +88,7 @@ int main(void)
         CHECK(o.emi_mode == 0, "EMI reduction default: off");
         CHECK(o.enc_filter == 1, "encoder filter default: low");
         CHECK(offsetof(settings_t, freq_prop) == 748 && offsetof(settings_t, enc_filter) == 750, "settings layout: the tail stays where saved records have it");
+        CHECK(offsetof(settings_t, lrpt_chan) == 751 && offsetof(settings_t, lrpt_qpsk) == 752 && o.lrpt_chan == 0 && o.lrpt_qpsk == 0, "LRPT settings: appended, colour OQPSK by default");
         { settings_t q; settings_defaults(&q); q.emi_mode = 9; settings_sanitize(&q); CHECK(q.emi_mode == 2, "EMI mode clamped (%d)", q.emi_mode); }
         { settings_t q; settings_defaults(&q); q.power_hold = 7; settings_sanitize(&q); CHECK(q.power_hold == 1, "power hold clamped (%d)", q.power_hold); }
         o.fft_scale = 40;

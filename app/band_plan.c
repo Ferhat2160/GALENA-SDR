@@ -69,6 +69,7 @@ static const fq_t AIS[]   = { {162000000,N} };          /* between AIS 1 (161.97
 static const fq_t MESH[]  = { {919875000,N} };          /* Meshtastic AU_915 LongFast */
 static const fq_t HORUS[] = { {434198500,U} };          /* Project Horus 434.200 MHz, dial 1.5 kHz below */
 static const fq_t SONDE[] = { {401500000,N} };          /* radiosondes: 400-406 MHz, default 401.5 */
+static const fq_t LRPT[]  = { {137900000,N} };          /* Meteor-M N2-3/N2-4: 137.900 (137.100 alternates), raw I/Q */
 static const fq_t POCSAG[] = { {450375000,N} };         /* pagers: owner's default */
 /* NAVTEX and the HF MSI (SITOR-B) broadcasts: the assigned frequency is the centre of
  * the two tones; USB dial 1 kHz below (decoder centre 1000 Hz). 490, 518, 4209.5 NAVTEX;
@@ -128,6 +129,7 @@ static bool plan_for(int dec, plan_t *p)
     case DEC_MESH:   *p = (plan_t)P(MESH, true, DM_NFM); break;
     case DEC_HORUS:  *p = (plan_t)P(HORUS, true, DM_USB); break;
     case DEC_SONDE:  *p = (plan_t)PS(SONDE, DM_NFM, 400000000u, 406000000u); break;
+    case DEC_LRPT:   *p = (plan_t)P(LRPT, true, DM_NFM); break;
     case DEC_POCSAG: *p = (plan_t)P(POCSAG, true, DM_NFM); break;
     default: return false;
     }

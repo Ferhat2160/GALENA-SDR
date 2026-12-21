@@ -14,7 +14,7 @@ manual audio gain, CPU speed steps, IF offset, drag-to-tune, touch filter,
 reorganised menus (HARD / AUDIO / NOISE / VISUAL / MODE / TOOLS), local-time clock,
 redesigned main screen (thin S-meter, span in kHz), frequency colour by HF propagation,
 propagation overlay and solar flux setting, easy mode, setup wizard, FFT min/max,
-EMI reduction, power hold / deep sleep, encoder error filter.
+EMI reduction, power hold / deep sleep, encoder error filter, Meteor LRPT decoder.
 
 Third-party components keep their own licences:
 
@@ -25,6 +25,7 @@ Code ported from other GPL projects (these keep their copyright and licence):
 
 - WSPR decoder (`decoders/wspr_*.c`): ported from `wsprd`, WSJT-X (GPLv3; K1JT, K9AN, KA9Q).
 - Horus decoder (`decoders/horus_*`): ported from `horusdemodlib` (LGPL-2.1, used under its GPL option).
+- Meteor LRPT decoder (`decoders/lrpt_*`): the Reed-Solomon, packet and image decoding follow `meteor_decoder` / medet by Artem Litvinov (artlav, GPL-3.0); the demodulator design (OQPSK, Costas loop) follows ideas from `meteor_demod` (dbdexter, GPL-3.0). Written for this firmware and checked only against a synthetic signal and on the radio's bench.
 
 See `third_party/VERSIONS.txt` for the exact versions.
 

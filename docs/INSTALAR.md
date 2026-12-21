@@ -1,0 +1,51 @@
+# Instalar GALENA SDR
+
+Para la Malahit DSP1 (STM32H743VIT6). El archivo `GALENA-SDR_v0.2.bin` está en la sección **Releases** del repositorio. Se graba en la dirección **`0x08000000`**.
+
+> **Antes de nada, respalda el firmware de fábrica** (ver el README). Sin copia no hay vuelta atrás. Este firmware no se ha probado en todas las variantes de la placa.
+
+Suma de control SHA-256 de `GALENA-SDR_v0.2.bin`:
+
+```
+8e9894a848b86d1cb58c2a5c218f5a27035266e964b1ad1e113a122424f3338c
+```
+
+## 1. Poner la radio en modo DFU
+
+1. Apaga la radio.
+2. Mantén pulsado el botón del codificador de volumen y enciéndela.
+3. Conéctala al PC por USB. Debe aparecer como **STM32 BOOTLOADER** (`0483:df11`).
+
+## 2. Con STM32CubeProgrammer (Windows)
+
+1. Instala [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html).
+2. Elige **USB** en el selector de conexión (arriba a la derecha) y pulsa el botón de refrescar junto a "USB configuration". Debe salir un dispositivo (Port USB1). Pulsa **Connect**.
+3. Ve a la pestaña **Erasing & Programming** (icono de lápiz a la izquierda).
+4. En **File path** elige `GALENA-SDR_v0.2.bin`. En **Start address** escribe `0x08000000`.
+5. Marca **Verify programming** y **Run after programming**. No marques "Full chip erase".
+6. Pulsa **Start Programming** y espera a "File download complete". No desconectes el USB.
+7. Pulsa **Disconnect**. La radio reinicia con GALENA.
+
+## 3. Con dfu-util (Linux, WSL o Windows)
+
+```
+dfu-util -a 0 -s 0x08000000:leave -D GALENA-SDR_v0.2.bin
+```
+
+Al terminar, `dfu-util` suele mostrar un error de `get_status`: es normal, la radio reinicia de inmediato. Lo importante es ver `File downloaded successfully`.
+
+- En Windows hace falta el controlador **WinUSB** para el dispositivo `0483:df11` (se instala con [Zadig](https://zadig.akeo.ie)). CubeProgrammer instala el suyo.
+- En WSL, adjunta el USB con `usbipd` (`usbipd attach --wsl --busid <id>`) y usa `sudo`.
+
+Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.2.bin`.
+
+## 4. Si algo sale mal
+
+- Si la grabación se interrumpe, el cargador DFU sigue en la radio: vuelve al paso 1 y repite.
+- Para volver al firmware original, graba tu respaldo en `0x08000000` con cualquiera de los dos métodos.
+- No alimentes la radio con batería débil durante la grabación.
+
+## Novedades de esta versión
+
+- Decodificador **LRPT** para los satélites Meteor-M N2-3 / N2-4 (137,100 / 137,900 MHz). Es experimental.
+- Filtro del codificador, color de la frecuencia según la propagación y nueva pantalla principal.

@@ -41,7 +41,7 @@ void settings_defaults(settings_t *s)
     s->notch_hz = 1000;
     s->bright_min = 20; s->bright_max = 50;           /* stock power-on 50 % */
     s->reduce_time = 0; s->sleep_time = 0; s->lcd_sleep = 0;
-    s->fft_ave = 3; s->fft_scale = 60; s->fft_color = 0; s->fft_grid = 1; s->batt_warn = 1; s->scan_thr = -90; s->scan_hold = 3; s->touch_filter = 1; s->sfi = 100; s->freq_prop = 1; s->enc_filter = 1; s->fft_max = -20; s->fft_min = -80; s->power_hold = 1; s->emi_mode = 0; s->if_shift_on = 1; s->if_shift_khz = 12;
+    s->fft_ave = 3; s->fft_scale = 60; s->fft_color = 0; s->fft_grid = 1; s->batt_warn = 1; s->scan_thr = -90; s->scan_hold = 3; s->touch_filter = 1; s->sfi = 100; s->freq_prop = 1; s->enc_filter = 1; s->lrpt_chan = 0; s->lrpt_qpsk = 0; s->fft_max = -20; s->fft_min = -80; s->power_hold = 1; s->emi_mode = 0; s->if_shift_on = 1; s->if_shift_khz = 12;
     s->pan_percent = 50; s->wtf_delay = 1; s->wtf_gain = 50;
     s->zoom = 1;
     s->decoder = DEC_OFF; s->min_snr = -20;
@@ -108,7 +108,7 @@ void settings_sanitize(settings_t *s)
     if (s->bright_min > s->bright_max) s->bright_min = s->bright_max;
     CLAMP(s->reduce_time, 0, 240); CLAMP(s->sleep_time, 0, 240); s->lcd_sleep &= 1;
     CLAMP(s->fft_ave, 0, 10); CLAMP(s->fft_scale, 20, 120); CLAMP(s->fft_color, 0, 11);
-    CLAMP(s->fft_fill, 0, 5); CLAMP(s->fft_line, 0, 7); s->fft_peak &= 1; s->fft_grid &= 1; s->meter_dbm &= 1; CLAMP(s->power_mode, 0, 2); s->batt_warn &= 1; s->scan_src &= 1; CLAMP(s->scan_thr, -120, -20); CLAMP(s->scan_hold, 1, 30); CLAMP(s->anf_mode, 0, 2); CLAMP(s->nr_mix, 0, 10); CLAMP(s->noise_preset, 0, 4); s->if_shift_on &= 1; CLAMP(s->if_shift_khz, 1, 40); CLAMP(s->sfi, 60, 300); s->freq_prop &= 1; CLAMP(s->enc_filter, 0, 2); s->setup_done &= 1; s->easy_mode &= 1; CLAMP(s->touch_filter, 0, 3); CLAMP(s->power_hold, 0, 1); CLAMP(s->emi_mode, 0, 2); CLAMP(s->fft_max, -60, 0); CLAMP(s->fft_min, -120, -30); if (s->fft_min > s->fft_max - 10) s->fft_min = (int8_t)(s->fft_max - 10); CLAMP(s->cpu_step, 0, 1);   /* 1/4 (step 2) froze the radio on the bench: clamped, so a saved 2 cannot boot-loop */ s->ovl_manual &= 1; CLAMP(s->man_gain, -60, 60);
+    CLAMP(s->fft_fill, 0, 5); CLAMP(s->fft_line, 0, 7); s->fft_peak &= 1; s->fft_grid &= 1; s->meter_dbm &= 1; CLAMP(s->power_mode, 0, 2); s->batt_warn &= 1; s->scan_src &= 1; CLAMP(s->scan_thr, -120, -20); CLAMP(s->scan_hold, 1, 30); CLAMP(s->anf_mode, 0, 2); CLAMP(s->nr_mix, 0, 10); CLAMP(s->noise_preset, 0, 4); s->if_shift_on &= 1; CLAMP(s->if_shift_khz, 1, 40); CLAMP(s->sfi, 60, 300); s->freq_prop &= 1; CLAMP(s->enc_filter, 0, 2); CLAMP(s->lrpt_chan, 0, 6); s->lrpt_qpsk &= 1; s->setup_done &= 1; s->easy_mode &= 1; CLAMP(s->touch_filter, 0, 3); CLAMP(s->power_hold, 0, 1); CLAMP(s->emi_mode, 0, 2); CLAMP(s->fft_max, -60, 0); CLAMP(s->fft_min, -120, -30); if (s->fft_min > s->fft_max - 10) s->fft_min = (int8_t)(s->fft_max - 10); CLAMP(s->cpu_step, 0, 1);   /* 1/4 (step 2) froze the radio on the bench: clamped, so a saved 2 cannot boot-loop */ s->ovl_manual &= 1; CLAMP(s->man_gain, -60, 60);
     CLAMP(s->pan_percent, 10, 90); CLAMP(s->wtf_delay, 0, 10); CLAMP(s->wtf_gain, 0, 100);
     if (s->zoom != 1 && s->zoom != 2 && s->zoom != 4) s->zoom = 1;
     if (s->decoder >= DEC_COUNT) s->decoder = DEC_OFF;
