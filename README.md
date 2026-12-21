@@ -1,5 +1,7 @@
 # GALENA SDR
 
+![GALENA SDR funcionando en una Malahit DSP1](docs/img/radio_real.jpg)
+
 Firmware libre y personal para el receptor **Malahit DSP1** (microcontrolador STM32H743), con una interfaz táctil rehecha, más herramientas de recepción y un conjunto amplio de decodificadores digitales.
 
 Construido a partir de [Cooee.SDR](NOTICE.md), de VK3TR, y se distribuye bajo **GPLv3**. Los créditos completos y las licencias de terceros están en [`NOTICE.md`](NOTICE.md) y al final de este documento.
