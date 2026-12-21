@@ -24,6 +24,14 @@ Construido a partir de [Cooee.SDR](NOTICE.md), de VK3TR, y se distribuye bajo **
 
 ## Capturas
 
+### En la radio real
+
+![Decodificación SSTV real en 437.625 MHz](docs/img/sstv_real.jpg)
+
+Decodificación real de SSTV (modo Robot 36) en 437.625 MHz, con el decodificador del propio firmware y la imagen ya recibida en pantalla.
+
+### Del simulador
+
 Imágenes generadas con el simulador de pantalla del repositorio (`host/test_ui`), con datos de ejemplo: el espectro, la cascada y los mensajes son sintéticos. Son 480x320 píxeles, igual que la pantalla de la radio.
 
 | | |
