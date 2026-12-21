@@ -232,7 +232,7 @@ Es un proyecto personal en desarrollo. Las funciones se prueban en el PC con las
 
 GALENA SDR es obra de **Selenium2106** y se publica bajo la licencia **GNU GPL v3** (archivo [`LICENSE`](LICENSE)).
 
-Se basa en **Cooee.SDR**, de **VK3TR**, el firmware libre para el Malahit DSP1. Los avisos de autor originales se conservan en los archivos fuente.
+basado en **Cooee.SDR**, de **VK3TR**, el firmware libre para el Malahit DSP1. Los avisos de autor originales se conservan en los archivos fuente.
 
 El Malahit DSP es un producto de Malahiteam (RX9CIM, R6DAN, R6DCY). Este proyecto no está afiliado a ellos.
 
