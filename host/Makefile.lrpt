@@ -1,0 +1,18 @@
+# Host tests of the Meteor LRPT receiver (decoders/lrpt_*.c):   make -f Makefile.lrpt
+CC ?= cc
+CFLAGS = -O2 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -I../decoders
+LRPT = ../decoders/lrpt_demod.c ../decoders/lrpt_fec.c ../decoders/lrpt_img.c ../decoders/lrpt_rx.c
+
+all: test
+test: test_lrpt_fec test_lrpt_img test_lrpt_demod test_lrpt
+	./test_lrpt_fec && ./test_lrpt_img && ./test_lrpt_demod && ./test_lrpt
+test_lrpt_fec: test_lrpt_fec.c lrpt_sim.h $(LRPT)
+	$(CC) $(CFLAGS) test_lrpt_fec.c $(LRPT) -lm -o $@
+test_lrpt_img: test_lrpt_img.c lrpt_sim.h $(LRPT)
+	$(CC) $(CFLAGS) test_lrpt_img.c $(LRPT) -lm -o $@
+test_lrpt_demod: test_lrpt_demod.c lrpt_sim.h $(LRPT)
+	$(CC) $(CFLAGS) test_lrpt_demod.c $(LRPT) -lm -o $@
+test_lrpt: test_lrpt.c lrpt_sim.h $(LRPT)
+	$(CC) $(CFLAGS) test_lrpt.c $(LRPT) -lm -o $@
+clean:
+	rm -f test_lrpt_fec test_lrpt_img test_lrpt_demod test_lrpt

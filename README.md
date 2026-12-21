@@ -105,6 +105,7 @@ Imágenes generadas con el simulador de pantalla del repositorio (`host/test_ui`
 | **MESH** | Meshtastic (LoRa), solo recepción |
 | **NAVTEX** | Avisos marítimos |
 | **WEFAX** | Cartas meteorológicas por fax |
+| **LRPT** | Imágenes de los satélites Meteor-M N2-3 / N2-4 (137,100 / 137,900 MHz). Experimental |
 
 ### Herramientas
 
@@ -164,6 +165,8 @@ Pensado para el **Malahit DSP1** y sus clones basados en el mismo diseño:
 Solo se ha probado con la pantalla ILI9488 original y no se ha verificado en otras variantes de la placa.
 
 ## Instalar el firmware
+
+Guía rápida con **STM32CubeProgrammer** y **dfu-util**, usando el `.bin` de [Releases](../../releases): [docs/INSTALAR.md](docs/INSTALAR.md).
 
 ### Respaldar el firmware de fábrica
 

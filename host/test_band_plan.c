@@ -22,6 +22,7 @@ int main(void)
     chk("WSPR on 20 m",              DEC_WSPR, 14200000u,  DM_LSB, 14095600u,  DM_USB);
     chk("CW on 30 m",                DEC_CW,   10130000u,  DM_USB, 10116000u,  DM_CW);
     chk("RTTY on 15 m",              DEC_RTTY, 21300000u,  DM_USB, 21085000u,  DM_LSB);
+    chk("LRPT from 2 m -> 137.900",  DEC_LRPT, 145000000u, DM_NFM, 137900000u, DM_NFM);
     chk("SSTV on 2 m (ISS)",         DEC_SSTV, 146500000u, DM_USB, 145800000u, DM_NFM);
     /* 2. nearest band */
     chk("FT8 from 7.4 MHz (SW BC)",  DEC_FT8,  7400000u,   DM_AM,  7074000u,   DM_USB);

@@ -340,6 +340,8 @@ static const char *const SCSRC[] = { "MEMORIES", "BAND" };
 static const char *const PWRN[]  = { "NORMAL", "ECO", "MAX ECO" };
 static const char *const CPUN[]  = { "MAX", "1/2" };
 static const char *const EMIN[]  = { "OFF", "LOW", "HIGH" };
+static const char *const LRCH[]  = { "COLOR", "APID64", "APID65", "APID66", "APID67", "APID68", "APID69" };
+static const char *const LRMD[]  = { "OQPSK", "QPSK" };
 static const char *const PHN[]   = { "POWER OFF", "SLEEP" };
 static const char *const TFN[]   = { "OFF", "LOW", "MID", "HIGH" };
 static const char *const RDON[]  = { "SNR", "dBm" };
@@ -430,6 +432,8 @@ static const tile_t T_MODE[] = {
     { "RTTY shift", T_ENUM, 1, F(rtty_shift_i), 0, 4, 1, SHIFTN, NULL, 0 },
     { "RTTY reverse", T_TOGGLE, 1, F(rtty_rev), 0, 1, 1, ONOFF, NULL, 0 },
     { "TOOLS",     T_ACTION, 0, 0, 0, 0, 0, NULL, NULL, ACT_TOOLS },     /* scanner, satellites, log, map, RDS */
+    { "LRPT image", T_ENUM, 1, F(lrpt_chan), 0, 6, 1, LRCH, NULL, 0 },      /* Meteor LRPT: colour or one channel */
+    { "LRPT mod", T_ENUM, 1, F(lrpt_qpsk), 0, 1, 1, LRMD, NULL, 0 },        /* OQPSK (M2-3, M2-4) or QPSK (old M2) */
 };
 
 /* TOOLS: scanner, satellites, log, world map, RDS (opened from the MODE menu, last tile) */
@@ -520,7 +524,7 @@ static const tile_t T_E_MORE[12] = {
     { "Freq color", T_TOGGLE, 1, F(freq_prop), 0, 1, 1, ONOFF, NULL, 0 },
 };
 static const char *const DECN[DEC_COUNT] = { "OFF", "CW", "RTTY", "FT8", "FT4", "WSPR", "SONDE", "HORUS",
-                                              "APRS", "AIS", "POCSAG", "SSTV", "MESH", "NAVTEX", "WEFAX" };
+                                              "APRS", "AIS", "POCSAG", "SSTV", "MESH", "NAVTEX", "WEFAX", "LRPT" };
 
 static const tile_t *tiles(view_t v, int *n)
 {
@@ -726,7 +730,7 @@ static char s_sstv_txt[SSTV_LINES][32];
 static bool s_sstv_txt_dirty;
 static bool s_need_full;                     /* leaving the full-screen picture: redraw all */
 
-static bool sstv_layout(void) { return s_img && (S->decoder == DEC_SSTV || S->decoder == DEC_WEFAX); }
+static bool sstv_layout(void) { return s_img && (S->decoder == DEC_SSTV || S->decoder == DEC_WEFAX || S->decoder == DEC_LRPT); }
 
 void ui_sstv_attach(const uint16_t *img)
 {

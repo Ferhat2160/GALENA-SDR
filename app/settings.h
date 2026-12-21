@@ -22,7 +22,7 @@
 enum { DM_AM = 0, DM_LSB, DM_USB, DM_NFM, DM_WFM, DM_CW, DM_SAM, DM_COUNT };
 /* decoders, cycled by the MODE-menu Decoder button */
 enum { DEC_OFF = 0, DEC_CW, DEC_RTTY, DEC_FT8, DEC_FT4, DEC_WSPR, DEC_SONDE, DEC_HORUS,
-       DEC_APRS, DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_COUNT };
+       DEC_APRS, DEC_AIS, DEC_POCSAG, DEC_SSTV, DEC_MESH, DEC_NAVTEX, DEC_WEFAX, DEC_LRPT, DEC_COUNT };
 enum { AGC_OFF = 0, AGC_FAST, AGC_MEDIUM, AGC_SLOW, AGC_LONG, AGC_COUNT };
 enum { OUT_HP = 0, OUT_SPK, OUT_BOTH };
 
@@ -120,6 +120,8 @@ typedef struct {
     uint8_t  freq_prop;            /* the main-screen frequency takes the propagation colour of its HF band (green good, yellow fair, red poor, grey closed); 0 off, default 1 */
     uint8_t  _unused_nco;          /* the slot of a removed field: keeps enc_filter where earlier records stored it */
     uint8_t  enc_filter;           /* encoder filter for worn encoders: 0 OFF, 1 LOW, 2 HIGH (see drivers/encoder.h). Default 1. */
+    uint8_t  lrpt_chan;            /* Meteor LRPT picture: 0 = colour (APID 66/65/64 as R/G/B), 1..6 = one channel (APID 64..69) in grey. Default 0. */
+    uint8_t  lrpt_qpsk;            /* 0 = OQPSK (Meteor-M N2-3 / N2-4, default), 1 = QPSK (the older Meteor-M N2) */
 } settings_t;
 
 #define AM_BC_LO   0                /* broadcast: 6 kHz audio, the widest the 16 kHz chain passes flat */
