@@ -1,0 +1,19 @@
+# Compilados
+build/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+*.ppm
+
+# Binarios de las pruebas de host (se generan con "make" en host/)
+host/test_*
+!host/test_*.c
+host/*_m7
+host/m7bench
+host/tmp_*
+
+# Copias de seguridad del firmware original y archivos personales
+respaldo_*
