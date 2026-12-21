@@ -8,6 +8,7 @@ Construido a partir de [Cooee.SDR](NOTICE.md), de VK3TR, y se distribuye bajo **
 
 ## Contenido
 
+- [Capturas](#capturas)
 - [Qué ofrece](#qué-ofrece)
 - [Cómo se usa](#cómo-se-usa)
 - [Hardware](#hardware)
@@ -18,6 +19,27 @@ Construido a partir de [Cooee.SDR](NOTICE.md), de VK3TR, y se distribuye bajo **
 - [Estructura del repositorio](#estructura-del-repositorio)
 - [Estado del proyecto](#estado-del-proyecto)
 - [Créditos y licencias](#créditos-y-licencias)
+
+## Capturas
+
+Imágenes generadas con el simulador de pantalla del repositorio (`host/test_ui`), con datos de ejemplo: el espectro, la cascada y los mensajes son sintéticos. Son 480x320 píxeles, igual que la pantalla de la radio.
+
+| | |
+|---|---|
+| ![Pantalla principal](docs/img/principal.png) | ![Frecuencia coloreada por propagación](docs/img/frecuencia_propagacion.png) |
+| Pantalla principal | Frecuencia coloreada según la propagación |
+| ![Menú HARD](docs/img/menu_hard.png) | ![Menú AUDIO](docs/img/menu_audio.png) |
+| Menú HARD | Menú AUDIO |
+| ![Menú NOISE](docs/img/menu_noise.png) | ![Menú VISUAL](docs/img/menu_visual.png) |
+| Menú NOISE | Menú VISUAL |
+| ![Menú MODE](docs/img/menu_mode.png) | ![Menú TOOLS](docs/img/menu_tools.png) |
+| Menú MODE | Menú TOOLS |
+| ![Bandas](docs/img/menu_band.png) | ![Modo fácil](docs/img/modo_facil.png) |
+| Bandas | Modo fácil |
+| ![Propagación](docs/img/propagacion.png) | ![Mapa mundi](docs/img/mapa_mundi.png) |
+| Propagación | Mapa mundi con propagación |
+| ![Satélites](docs/img/satelites.png) | ![Tema alternativo](docs/img/tema_alternativo.png) |
+| Satélites | Otro tema de color |
 
 ## Qué ofrece
 
