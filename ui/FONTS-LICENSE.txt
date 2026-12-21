@@ -1,0 +1,6 @@
+Bitmap fonts in fonts_gen.c are rendered from the DejaVu fonts.
+DejaVu fonts are based on Bitstream Vera fonts. Bitstream Vera Fonts Copyright (c)
+2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of
+Bitstream, Inc. DejaVu changes are in public domain. Licence text:
+https://dejavu-fonts.github.io/License.html  (permissive; allows embedding and
+redistribution; derived fonts must not use the names "Bitstream" or "Vera").

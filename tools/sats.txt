@@ -1,0 +1,4 @@
+# name     downlink Hz  mode  NORAD
+ISS        145800000    nfm   25544
+NOAA19     137100000    nfm   33591
+NOAA18     137912500    nfm   28654
