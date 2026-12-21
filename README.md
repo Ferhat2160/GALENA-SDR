@@ -30,6 +30,10 @@ Construido a partir de [Cooee.SDR](NOTICE.md), de VK3TR, y se distribuye bajo **
 
 Decodificación real de SSTV (modo Robot 36) en 437.625 MHz, con el decodificador del propio firmware y la imagen ya recibida en pantalla. Es una transmisión del satélite UMKA-1, en un pase bajo (elevación máxima de unos 35°), recibida con una antena Yagi de 5 elementos y un LNA.
 
+![Decodificador FT8 en el mapa mundi](docs/img/mapa_ft8_real.jpg)
+
+Mapa mundi con una estación decodificada por el decodificador FT8 del firmware en 7.074 MHz: el mapa marca su posición (por locator), con la distancia y el rumbo desde tu QTH.
+
 ### Del simulador
 
 Imágenes generadas con el simulador de pantalla del repositorio (`host/test_ui`), con datos de ejemplo: el espectro, la cascada y los mensajes son sintéticos. Son 480x320 píxeles, igual que la pantalla de la radio.
