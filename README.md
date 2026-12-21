@@ -2,9 +2,9 @@
 
 Firmware libre y personal para el receptor **Malahit DSP1** (microcontrolador STM32H743), con una interfaz táctil rehecha, más herramientas de recepción y un conjunto amplio de decodificadores digitales.
 
-Es un fork de [Cooee.SDR](NOTICE.md), de VK3TR, y se distribuye bajo **GPLv3**. Los créditos completos y las licencias de terceros están en [`NOTICE.md`](NOTICE.md) y al final de este documento.
+Construido a partir de [Cooee.SDR](NOTICE.md), de VK3TR, y se distribuye bajo **GPLv3**. Los créditos completos y las licencias de terceros están en [`NOTICE.md`](NOTICE.md) y al final de este documento.
 
-> **Aviso.** Proyecto personal, sin garantía y sin relación con los fabricantes del Malahit. Grabar un firmware distinto puede dejar la radio inutilizable si algo sale mal. Haz siempre un respaldo del firmware de fábrica antes de instalar nada (ver [Respaldar el firmware de fábrica](#respaldar-el-firmware-de-fábrica)).
+> **Aviso.** Este es un proyecto personal, sin garantía y sin relación con malahiteam. Grabar un firmware distinto puede dejar la radio inutilizable si algo sale mal. Haz siempre un respaldo del firmware de fábrica antes de instalar nada (ver [Respaldar el firmware de fábrica](#respaldar-el-firmware-de-fábrica)).
 
 ## Contenido
 
