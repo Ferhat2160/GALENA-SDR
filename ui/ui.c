@@ -1051,6 +1051,35 @@ static gfx_color_t freq_color(void)
     }
 }
 
+/* output icons, 24 x 12 px, '#' = lit: headphones and a speaker with sound waves */
+static const char *const ICON_HP[12] = {
+    "........########........", "......##........##......", ".....#............#.....", "....#..............#....",
+    "....#..............#....", "...##..............##...", "..####............####..", "..####............####..",
+    "..####............####..", "..####............####..", "...##..............##...", "........................" };
+static const char *const ICON_SPK[12] = {
+    "..........#.............",
+    ".........##......#......",
+    "........###.......#.....",
+    "..#########..#.....#....",
+    "..#########...#....#....",
+    "..#########...#....#....",
+    "..#########...#....#....",
+    "..#########...#....#....",
+    "..#########..#.....#....",
+    "........###.......#.....",
+    ".........##......#......",
+    "..........#............." };
+static void draw_bits(int x, int y, const char *const *rows, int n, gfx_color_t c)
+{
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; rows[j][i]; ) {
+            if (rows[j][i] != '#') { ++i; continue; }
+            int k = i; while (rows[j][k] == '#') ++k;
+            gfx_fill(x + i, y + j, k - i, 1, c);
+            i = k;
+        }
+}
+
 static void draw_header(void)
 {
     char b[40];
@@ -1105,9 +1134,8 @@ static void draw_header(void)
     snprintf(b, sizeof b, "%s", OUTN[S->out]);
     if (changed(E_ICON, b)) {
         gfx_fill(ICON_X, FQ_Y, 24, 26, BG);
-        /* headphones: arc approximated by a box; speaker: small cone */
-        if (S->out != OUT_SPK) { gfx_rect(ICON_X + 4, FQ_Y + 1, 14, 8, GREEN); gfx_fill(ICON_X + 3, FQ_Y + 6, 4, 6, GREEN); gfx_fill(ICON_X + 15, FQ_Y + 6, 4, 6, GREEN); }
-        if (S->out != OUT_HP) { gfx_fill(ICON_X + 4, FQ_Y + 17, 5, 6, FG); gfx_fill(ICON_X + 9, FQ_Y + 14, 3, 12, FG); }
+        if (S->out != OUT_SPK) draw_bits(ICON_X, FQ_Y + 1, ICON_HP, 12, GREEN);
+        if (S->out != OUT_HP)  draw_bits(ICON_X, FQ_Y + 14, ICON_SPK, 12, FG);
     }
     bool flash = (int32_t)(ST->saved_flash_ms - ST->now_ms) > 0;
     snprintf(b, sizeof b, "%d%d", ST->dirty_settings, flash);
