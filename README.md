@@ -170,9 +170,8 @@ Guía rápida con **STM32CubeProgrammer** y **dfu-util**, usando el `.bin` de [R
 
 ### Respaldar el firmware de fábrica
 
-**Hazlo siempre antes de instalar.** El firmware original es propiedad de sus autores y no está incluido en este repositorio: guarda tu copia en un lugar seguro y no la compartas.
+**⚠️Hazlo siempre antes de instalar⚠️** El firmware original es propiedad de sus autores y no está incluido en este repositorio: guarda tu copia en un lugar seguro y no la compartas.
 
-La herramienta [`tools/galena_flasher.py`](tools/FLASHER.md) (Windows) hace el respaldo, instala y restaura. Lee la flash completa dos veces, comprueba que ambas lecturas coinciden, guarda una suma de control, y no instala nada si no hay un respaldo verificado.
 
 También puedes hacerlo a mano con `dfu-util`:
 
