@@ -36,6 +36,7 @@
 #include "wide_iq.h"
 #include "mesh_rx.h"
 #include "lrpt_rx.h"
+#include "version.h"
 #include "horus_rx.h"
 #include "audio_proc.h"
 #include "noise_blanker.h"
@@ -1066,8 +1067,12 @@ static void apply_settings(void)
     if (CH(enc_filter)) { g_enc_tune.filter = g_enc_vol.filter = s_set.enc_filter; }
     if (CH(fft_ave)) s_spec.avg_k = 1.0f / (1.0f + s_set.fft_ave);
     if (CH(fft_max) || CH(fft_min)) {                    /* top and bottom of the FFT / waterfall level scale */
-        s_spec.ref_db = s_set.fft_max;
-        s_spec.range_db = (float)(s_set.fft_max - s_set.fft_min > 10 ? s_set.fft_max - s_set.fft_min : 10);
+        if (s_set.fft_min <= -120) {                     /* AUTO: the stock scale, top -20 dB and the stock span (FFT scale, 60 dB) */
+            s_spec.ref_db = -20.0f; s_spec.range_db = (float)s_set.fft_scale;
+        } else {
+            s_spec.ref_db = s_set.fft_max;
+            s_spec.range_db = (float)(s_set.fft_max - s_set.fft_min > 10 ? s_set.fft_max - s_set.fft_min : 10);
+        }
     }
     if (CH(fft_color)) s_spec.pal_id = s_set.fft_color;
     if (CH(fft_fill)) s_spec.fill_mode = s_set.fft_fill;
@@ -1509,7 +1514,7 @@ int main(void)
     mpu_cache_init();
     board_init();
     utc_init(0);
-    rtt_printf("\nGalena SDR %s - CPU %lu MHz, SAI Fs %lu Hz\n", FW_GIT_REV,
+    rtt_printf("\nGalena SDR v" GALENA_VERSION " %s - CPU %lu MHz, SAI Fs %lu Hz\n", FW_GIT_REV,
                (unsigned long)(clock_cpu_hz() / 1000000u), (unsigned long)HAL_SAI_FS_HZ);
     rtt_printf("%s\n", clock_report());
     rtt_printf("%s\n", fault_report());

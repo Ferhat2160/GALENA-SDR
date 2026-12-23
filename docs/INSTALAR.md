@@ -1,13 +1,13 @@
 # Instalar GALENA SDR
 
-Para la Malahit DSP1 (STM32H743VIT6). El archivo `GALENA-SDR_v0.3.bin` está en la sección **Releases** del repositorio. Se graba en la dirección **`0x08000000`**.
+Para la Malahit DSP1 (STM32H743VIT6). El archivo `GALENA-SDR_v0.3.1.bin` está en la sección **Releases** del repositorio. Se graba en la dirección **`0x08000000`**.
 
 > **Antes de nada, respalda el firmware de fábrica** (ver el README). Sin copia no hay vuelta atrás. Este firmware no se ha probado en todas las variantes de la placa.
 
-Suma de control SHA-256 de `GALENA-SDR_v0.3.bin`:
+Suma de control SHA-256 de `GALENA-SDR_v0.3.1.bin`:
 
 ```
-592421011f25ae239ff6675234bab84dfa6cf54af8cf4ed518894fcb12c2bacd
+8cc43b3f8bf0545b2e5b897f4889a5f0feac79a8f1430c38c47e9c2360a3da6c
 ```
 
 ## 1. Poner la radio en modo DFU
@@ -21,7 +21,7 @@ Suma de control SHA-256 de `GALENA-SDR_v0.3.bin`:
 1. Instala [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html).
 2. Elige **USB** en el selector de conexión (arriba a la derecha) y pulsa el botón de refrescar junto a "USB configuration". Debe salir un dispositivo (Port USB1). Pulsa **Connect**.
 3. Ve a la pestaña **Erasing & Programming** (icono de lápiz a la izquierda).
-4. En **File path** elige `GALENA-SDR_v0.3.bin`. En **Start address** escribe `0x08000000`.
+4. En **File path** elige `GALENA-SDR_v0.3.1.bin`. En **Start address** escribe `0x08000000`.
 5. Marca **Verify programming** y **Run after programming**. No marques "Full chip erase".
 6. Pulsa **Start Programming** y espera a "File download complete". No desconectes el USB.
 7. Pulsa **Disconnect**. La radio reinicia con GALENA.
@@ -29,7 +29,7 @@ Suma de control SHA-256 de `GALENA-SDR_v0.3.bin`:
 ## 3. Con dfu-util (Linux, WSL o Windows)
 
 ```
-dfu-util -a 0 -s 0x08000000:leave -D GALENA-SDR_v0.3.bin
+dfu-util -a 0 -s 0x08000000:leave -D GALENA-SDR_v0.3.1.bin
 ```
 
 Al terminar, `dfu-util` suele mostrar un error de `get_status`: es normal, la radio reinicia de inmediato. Lo importante es ver `File downloaded successfully`.
@@ -37,7 +37,7 @@ Al terminar, `dfu-util` suele mostrar un error de `get_status`: es normal, la ra
 - En Windows hace falta el controlador **WinUSB** para el dispositivo `0483:df11` (se instala con [Zadig](https://zadig.akeo.ie)). CubeProgrammer instala el suyo.
 - En WSL, adjunta el USB con `usbipd` (`usbipd attach --wsl --busid <id>`) y usa `sudo`.
 
-Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.3.bin`.
+Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.3.1.bin`.
 
 ## 4. Si algo sale mal
 
@@ -45,8 +45,18 @@ Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.3.bin`.
 - Para volver al firmware original, graba tu respaldo en `0x08000000` con cualquiera de los dos métodos.
 - No alimentes la radio con batería débil durante la grabación.
 
-## Novedades de esta versión
+## Novedades de esta versión (0.3.1)
+
+- El logo de arranque muestra el número de versión.
+- FFT min en su valor más bajo pasa a **AUTO**: usa la escala de fábrica de Malahit y FFT max se ve en gris.
+
+Las versiones menores suben el último número (0.3.1, 0.3.2). Los cambios importantes suben el número del medio (0.4).
+
+## Novedades de la 0.3
+
+- Cascada más suave (promedio en el tiempo y entre frecuencias vecinas) y nuevos iconos de audífonos y altavoz.
+
+## Novedades de la 0.2
 
 - Decodificador **LRPT** para los satélites Meteor-M N2-3 / N2-4 (137,100 / 137,900 MHz). Es experimental.
-- Cascada más suave (promedio en el tiempo y entre frecuencias vecinas) y nuevos iconos de audífonos y altavoz.
 - Filtro del codificador, color de la frecuencia según la propagación y nueva pantalla principal.
