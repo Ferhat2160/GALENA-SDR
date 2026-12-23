@@ -1,4 +1,5 @@
 /* ui.c — see ui.h. Stock look from the manual's screen photos (§4, §5). */
+#include "version.h"
 #include "ui.h"
 #include "gfx.h"
 #include <stddef.h>
@@ -591,6 +592,10 @@ static void tile_rect(int i, int *x, int *y)
     *y = TILE_Y0 + (i / TILES_PER_ROW) * (tile_compact() ? TILE_DY_C : TILE_DY);
 }
 
+/* FFT min at its lowest setting = AUTO: the stock scale (top -20 dB, 60 dB span); FFT max is then ignored and drawn dim */
+#define FFT_AUTO_MIN (-120)
+static bool fft_auto(void) { return S->fft_min <= FFT_AUTO_MIN; }
+
 static void tile_value(const tile_t *t, char *b, size_t n)
 {
     int32_t v = tget(t);
@@ -599,6 +604,7 @@ static void tile_value(const tile_t *t, char *b, size_t n)
     case T_INT:
         if (t->unit && t->unit[0]) snprintf(b, n, "%ld %s", (long)v, t->unit); else snprintf(b, n, "%ld", (long)v);
         if (t->off == F(reduce_time) || t->off == F(sleep_time)) { if (v == 0) snprintf(b, n, "OFF"); }
+        if (t->off == F(fft_min) && v <= FFT_AUTO_MIN) snprintf(b, n, "AUTO");
         if (t->sz == 2 && t->off == F(tz_h)) { if (v == 0) snprintf(b, n, "UTC"); else snprintf(b, n, "UTC%+ld", (long)v); }
         break;
     case T_DECODER: snprintf(b, n, "%s", DECN[S->decoder]); break;
@@ -655,11 +661,13 @@ static void draw_tile(view_t v, int i)
         return;
     }
     char val[24]; tile_value(ti, val, sizeof val);
+    const bool dim = ti->kind == T_INT && ti->off == F(fft_max) && fft_auto();       /* FFT max: not used while FFT min is AUTO */
+    const gfx_color_t vc = dim ? DIM : FG, lc = dim ? DIM : TILE_LBL;
     int lw = tiny_w(ti->label);
-    gfx_text(x + (TILE_W - lw) / 2, y + (cmp ? 3 : 6), &font_tiny, ti->label, TILE_LBL, TILE_BG);
+    gfx_text(x + (TILE_W - lw) / 2, y + (cmp ? 3 : 6), &font_tiny, ti->label, lc, TILE_BG);
     int vw = gfx_text_width(&font_small, val);
-    if (vw > TILE_W - 4) { vw = tiny_w(val); gfx_text(x + (TILE_W - vw) / 2, y + (cmp ? 21 : 28), &font_tiny, val, FG, TILE_BG); }
-    else gfx_text(x + (TILE_W - vw) / 2, y + (cmp ? 19 : 24), &font_small, val, FG, TILE_BG);
+    if (vw > TILE_W - 4) { vw = tiny_w(val); gfx_text(x + (TILE_W - vw) / 2, y + (cmp ? 21 : 28), &font_tiny, val, vc, TILE_BG); }
+    else gfx_text(x + (TILE_W - vw) / 2, y + (cmp ? 19 : 24), &font_small, val, vc, TILE_BG);
 }
 
 static void title(const char *t)
@@ -2063,6 +2071,10 @@ void ui_splash_show(void)
         splash_bar(x0 + 23 * i, base, H[i], -1, d == 0, c);
         splash_bar(x0 + 23 * i, base + 3, H[i] / 2, +1, d == 0, mix_color(c, 55));
     }
+    {   /* release number, centred under the name */
+        static const char ver[] = "v" GALENA_VERSION;
+        gfx_text((480 - gfx_text_width(&font_small, ver)) / 2, 84, &font_small, ver, RGB(255, 154, 46), RGB(0, 0, 0));
+    }
     gfx_fill(x0 - 4, base, 392, 2, RGB(159, 176, 191));
     static const char cr[] = "by Selenium2106";
     gfx_text((480 - gfx_text_width(&font_small, cr)) / 2, 288, &font_small, cr, RGB(120, 128, 140), RGB(0, 0, 0));
@@ -2477,10 +2489,13 @@ ui_action_t ui_encoders(int dt, int dv)
             int n; const tile_t *t = tiles(s_view, &n);
             if (t && s_sel < n && (t[s_sel].kind == T_INT || t[s_sel].kind == T_ENUM || t[s_sel].kind == T_TOGGLE)) {
                 const tile_t *ti = &t[s_sel];
+                if (ti->kind == T_INT && ti->off == F(fft_max) && fft_auto()) return a;     /* FFT min is AUTO: this one is off */
                 int32_t v = tget(ti) + dv * ti->step;
                 if (ti->kind == T_ENUM) { int32_t span = ti->mx - ti->mn + 1; v = ti->mn + ((v - ti->mn) % span + span) % span; }
                 tset(ti, v);
                 draw_tile(s_view, s_sel);
+                if (ti->kind == T_INT && ti->off == F(fft_min))          /* AUTO on/off dims or lights the FFT max tile */
+                    for (int j = 0; j < n; ++j) if (t[j].kind == T_INT && t[j].off == F(fft_max)) draw_tile(s_view, j);
             } else if (t && s_sel < n && t[s_sel].kind == T_DECODER) {
                 S->decoder = (uint8_t)((S->decoder + DEC_COUNT + (dv > 0 ? 1 : -1)) % DEC_COUNT);
                 draw_tile(s_view, s_sel);
