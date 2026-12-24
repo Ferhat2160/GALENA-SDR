@@ -17,3 +17,5 @@ host/tmp_*
 
 # Copias de seguridad del firmware original y archivos personales
 respaldo_*
+__pycache__/
+*.pyc
