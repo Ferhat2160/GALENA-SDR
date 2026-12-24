@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""galena_flasher.py - back up, flash and restore the firmware of a Malahit DSP1 (STM32H743).
+"""galena_flasher.py - instala, respalda y restaura el firmware GALENA SDR en una Malahit DSP1 (STM32H743).
 
-Three actions over the STM32 USB DFU bootloader, using dfu-util:
-  backup            read the whole 2 MiB flash twice, check both reads match, save with a SHA-256
-  flash FILE.bin    install a firmware image (refuses if there is no verified backup yet)
-  restore [FILE]    flash a backup back (default: the newest verified one)
+Sin argumentos abre la ventana: el boton "Actualizar a la ultima version" lo hace todo (busca la radio, hace un
+respaldo si no hay, descarga la ultima version de GitHub, comprueba su suma SHA-256 y la graba). No hay que
+escribir direcciones ni puertos: la direccion de la flash (0x08000000) y el dispositivo USB se buscan solos.
 
-No arguments opens the window. Needs dfu-util (and, on Windows, the WinUSB driver for
-"STM32 BOOTLOADER", installed with Zadig) and, for the automatic jump into DFU, pyserial.
-Your original firmware backup is yours: this tool never ships or uploads it.
+Por consola:
+  status              ver si la radio esta en modo DFU y que respaldos hay
+  backup              leer la flash dos veces, comprobar que coinciden y guardarla con su SHA-256
+  update              descargar la ultima version publicada en GitHub y grabarla
+  flash ARCHIVO.bin   grabar un archivo (se niega si no hay un respaldo verificado)
+  restore [ARCHIVO]   volver a grabar un respaldo (por defecto el ultimo verificado)
+  driver              instalar el controlador WinUSB de la radio (solo Windows)
+
+Usa dfu-util sobre el cargador USB DFU del STM32. Tu respaldo del firmware original es tuyo:
+esta herramienta nunca lo sube ni lo comparte.
 """
-import argparse, datetime, hashlib, os, shutil, subprocess, sys, tempfile, time
+import argparse, datetime, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 FLASH_BASE = 0x08000000
@@ -18,6 +24,10 @@ FLASH_SIZE = 0x200000                       # STM32H743VIT6: 2 MiB
 DFU_ID = "0483:df11"
 USB_NAMES = ("Galena_SDR", "Cooee_SDR", "Malahit_open_firmware")
 BACKUP_DIR = Path.home() / "GalenaSDR_backups"
+REPO = "selenium2106/GALENA-SDR"
+API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
+HOW_DFU = ("Pon la radio en modo DFU: apagala, manten pulsado el boton del volumen, enciendela y sigue "
+           "manteniendolo 2 segundos. Conecta el cable USB al PC.")
 
 
 class Fail(Exception):
@@ -28,6 +38,7 @@ def say(msg, log=print):
     log(msg)
 
 
+# ------------------------------------------------------------------ dfu-util y estado de la radio
 def find_dfu_util():
     here = [Path(getattr(sys, "_MEIPASS", "")), Path(sys.argv[0]).resolve().parent, Path(__file__).resolve().parent]
     for d in here:
@@ -38,24 +49,38 @@ def find_dfu_util():
     p = shutil.which("dfu-util")
     if p:
         return p
-    raise Fail("dfu-util not found: put dfu-util.exe (and libusb-1.0.dll) next to this program")
+    raise Fail("No encuentro dfu-util: copia dfu-util.exe y libusb-1.0.dll junto a este programa.")
 
 
-def run(args, log=print):
-    cp = subprocess.run([find_dfu_util()] + args, capture_output=True, text=True)
-    out = (cp.stdout or "") + (cp.stderr or "")
-    return cp.returncode, out
+def run(args):
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    cp = subprocess.run([find_dfu_util()] + args, capture_output=True, text=True, creationflags=flags)
+    return cp.returncode, (cp.stdout or "") + (cp.stderr or "")
+
+
+def dfu_state():
+    """'ok' (lista para grabar), 'nodriver' (se ve el USB pero dfu-util no puede abrirlo) o 'absent'."""
+    out = run(["-l"])[1]
+    if DFU_ID not in out:
+        return "absent"
+    if "Cannot open" in out or "LIBUSB_ERROR" in out or "No DFU capable" in out:
+        return "nodriver"
+    return "ok"
 
 
 def dfu_present():
-    return DFU_ID in run(["-l"])[1]
+    return dfu_state() == "ok"
 
 
 def enter_dfu(log=print):
-    """Make the radio show up as the DFU device: ask the running firmware, or tell the user how."""
-    if dfu_present():
+    """Deja la radio visible como dispositivo DFU: se lo pide al firmware en marcha o explica como hacerlo."""
+    st = dfu_state()
+    if st == "ok":
         return
-    say("Radio is not in DFU; asking the firmware to restart into it...", log)
+    if st == "nodriver":
+        raise Fail("La radio esta en modo DFU, pero Windows no tiene el controlador para ella. "
+                   "Pulsa 'Instalar controlador' (o usa Zadig: dispositivo 'STM32 BOOTLOADER', controlador WinUSB).")
+    say("La radio no esta en modo DFU: le pido al firmware que reinicie en DFU...", log)
     try:
         from serial.tools import list_ports
         import serial
@@ -65,15 +90,18 @@ def enter_dfu(log=print):
                     time.sleep(0.5); s.write(b"dfu\r"); s.flush()
                 break
     except ImportError:
-        say("pyserial is not installed: cannot send the dfu command.", log)
+        say("pyserial no esta instalado: no puedo mandar el comando dfu.", log)
     for _ in range(30):
-        if dfu_present():
+        st = dfu_state()
+        if st == "ok":
             return
+        if st == "nodriver":
+            raise Fail("La radio entro en DFU, pero falta el controlador. Pulsa 'Instalar controlador'.")
         time.sleep(0.5)
-    raise Fail("The radio did not enter DFU. Switch it off, hold the VOLUME knob button, switch it on "
-               "and keep holding for 2 seconds, then try again.")
+    raise Fail("La radio no entro en modo DFU. " + HOW_DFU)
 
 
+# ------------------------------------------------------------------ comprobaciones
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -81,11 +109,11 @@ def sha256(path):
 def check_image(path):
     d = Path(path).read_bytes()
     if not 16 * 1024 <= len(d) <= FLASH_SIZE:
-        raise Fail("%s: size %d bytes is not a firmware image for a 2 MiB flash" % (path, len(d)))
+        raise Fail("%s: %d bytes no es un firmware para una flash de 2 MiB" % (Path(path).name, len(d)))
     sp, pc = int.from_bytes(d[0:4], "little"), int.from_bytes(d[4:8], "little")
     if not (0x20000000 <= sp <= 0x24100000 or 0x30000000 <= sp <= 0x30048000) or not (
             FLASH_BASE <= pc < FLASH_BASE + FLASH_SIZE and pc & 1):
-        raise Fail("%s does not look like an STM32H7 firmware (vector table: SP 0x%08x, reset 0x%08x)" % (path, sp, pc))
+        raise Fail("%s no parece un firmware STM32H7 (SP 0x%08x, reset 0x%08x)" % (Path(path).name, sp, pc))
     return len(d)
 
 
@@ -98,10 +126,11 @@ def verified_backups():
     return out
 
 
-def read_flash(dest, log=print):
+# ------------------------------------------------------------------ respaldo, grabado, restauracion
+def read_flash(dest):
     rc, out = run(["-a", "0", "-s", "0x%08X:0x%X" % (FLASH_BASE, FLASH_SIZE), "-U", str(dest)])
     if rc != 0 or not Path(dest).is_file() or Path(dest).stat().st_size != FLASH_SIZE:
-        raise Fail("Reading the flash failed:\n" + out[-600:])
+        raise Fail("No se pudo leer la flash:\n" + out[-600:])
 
 
 def backup(log=print):
@@ -109,17 +138,17 @@ def backup(log=print):
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as t:
         a, b = Path(t) / "a.bin", Path(t) / "b.bin"
-        say("Reading the flash (1 of 2)...", log); read_flash(a, log)
-        say("Reading the flash (2 of 2)...", log); read_flash(b, log)
+        say("Leyendo la flash (1 de 2)...", log); read_flash(a)
+        say("Leyendo la flash (2 de 2)...", log); read_flash(b)
         if a.read_bytes() != b.read_bytes():
-            raise Fail("The two reads differ: bad USB cable or port. Nothing was saved.")
+            raise Fail("Las dos lecturas no coinciden: cable USB o puerto malo. No se guardo nada.")
         data = a.read_bytes()
     if data.count(b"\xff") == len(data):
-        raise Fail("The flash reads as empty (all 0xFF): the chip may be read-protected. Nothing was saved.")
+        raise Fail("La flash se lee vacia (todo 0xFF): el chip puede estar protegido contra lectura. No se guardo nada.")
     dest = BACKUP_DIR / datetime.datetime.now().strftime("backup_%Y%m%d_%H%M%S.bin")
     dest.write_bytes(data)
     dest.with_suffix(".sha256").write_text("%s  %s\n" % (hashlib.sha256(data).hexdigest(), dest.name))
-    say("Backup saved and verified: %s" % dest, log)
+    say("Respaldo guardado y verificado: %s" % dest, log)
     return dest
 
 
@@ -127,71 +156,188 @@ def flash(path, need_backup=True, log=print):
     path = Path(path)
     n = check_image(path)
     if need_backup and not verified_backups():
-        raise Fail("There is no verified backup in %s. Make one first (backup)." % BACKUP_DIR)
+        raise Fail("No hay un respaldo verificado en %s. Haz primero un respaldo." % BACKUP_DIR)
     enter_dfu(log)
-    say("Writing %d bytes..." % n, log)
+    say("Grabando %d bytes en 0x%08X... no desconectes la radio." % (n, FLASH_BASE), log)
     rc, out = run(["-a", "0", "-s", "0x%08X:leave" % FLASH_BASE, "-D", str(path)])
-    # dfu-util reports an error on "leave": the chip restarts at once. Judge by the download, as the Makefile does.
+    # dfu-util da un error al "leave": el chip reinicia al instante. Se juzga por la descarga, como el Makefile.
     if "File downloaded successfully" not in out:
-        raise Fail("Flashing failed:\n" + out[-800:] + "\nThe DFU bootloader is still there: you can try again.")
-    say("Done. The radio restarts into the new firmware.", log)
+        raise Fail("Fallo al grabar:\n" + out[-800:] + "\nEl cargador DFU sigue en la radio: puedes intentarlo otra vez.")
+    say("Listo. La radio reinicia con el firmware nuevo.", log)
 
 
 def restore(path=None, log=print):
     if path is None:
         b = verified_backups()
         if not b:
-            raise Fail("No verified backup found in %s" % BACKUP_DIR)
+            raise Fail("No hay ningun respaldo verificado en %s" % BACKUP_DIR)
         path = b[-1]
     path = Path(path)
     s = path.with_suffix(".sha256")
     if s.is_file() and s.read_text().split()[0] != sha256(path):
-        raise Fail("%s does not match its checksum: the file is damaged." % path.name)
-    say("Restoring %s" % path.name, log)
+        raise Fail("%s no coincide con su suma de control: el archivo esta danado." % path.name)
+    say("Restaurando %s" % path.name, log)
     flash(path, need_backup=False, log=log)
 
 
+# ------------------------------------------------------------------ ultima version desde GitHub
+def fetch_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "galena-flasher", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def fetch_bytes(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "galena-flasher"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
+
+
+def parse_release(rel):
+    """De la respuesta de GitHub: version, archivo .bin y su SHA-256 (de la descripcion de la release)."""
+    tag = rel.get("tag_name") or rel.get("name") or "?"
+    assets = [a for a in rel.get("assets", []) if re.fullmatch(r"GALENA-SDR_v[\w.\-]+\.bin", a.get("name", ""))]
+    if not assets:
+        raise Fail("La ultima release (%s) no trae un archivo GALENA-SDR_v*.bin." % tag)
+    a = assets[0]
+    m = re.search(r"\b[0-9a-fA-F]{64}\b", rel.get("body") or "")
+    if not m:
+        raise Fail("La release %s no publica la suma SHA-256 del archivo: no lo instalo sin poder verificarlo." % tag)
+    return {"tag": tag, "name": a["name"], "url": a["browser_download_url"], "sha256": m.group(0).lower()}
+
+
+def latest_release():
+    try:
+        return parse_release(fetch_json(API_LATEST))
+    except Fail:
+        raise
+    except Exception as e:
+        raise Fail("No pude consultar GitHub (%s). Revisa tu conexion a Internet." % e)
+
+
+def download_latest(dest_dir, log=print):
+    rel = latest_release()
+    say("Ultima version: %s (%s)" % (rel["tag"], rel["name"]), log)
+    say("Descargando...", log)
+    try:
+        data = fetch_bytes(rel["url"])
+    except Exception as e:
+        raise Fail("No pude descargar el firmware (%s)." % e)
+    if hashlib.sha256(data).hexdigest() != rel["sha256"]:
+        raise Fail("La suma SHA-256 del archivo descargado no coincide con la publicada: no lo instalo.")
+    p = Path(dest_dir) / rel["name"]
+    p.write_bytes(data)
+    say("Descarga verificada (SHA-256 correcta).", log)
+    return p, rel
+
+
+def update(log=print):
+    enter_dfu(log)
+    if not verified_backups():
+        say("No hay respaldo del firmware actual: lo hago primero (tarda un minuto).", log)
+        backup(log)
+    with tempfile.TemporaryDirectory() as t:
+        p, rel = download_latest(t, log)
+        flash(p, log=log)
+    return rel
+
+
+# ------------------------------------------------------------------ controlador USB (Windows)
+def install_driver(log=print):
+    if os.name != "nt":
+        say("Solo hace falta en Windows. En Linux/WSL no se necesita controlador (usa sudo o una regla udev).", log)
+        return
+    here = [Path(getattr(sys, "_MEIPASS", "")), Path(sys.argv[0]).resolve().parent, Path(__file__).resolve().parent]
+    exe = next((d / "wdi-simple.exe" for d in here if d and (d / "wdi-simple.exe").is_file()), None)
+    if exe is None:
+        raise Fail("No encuentro wdi-simple.exe. Alternativa manual: abre Zadig, elige 'STM32 BOOTLOADER' "
+                   "(con la radio en DFU) y pulsa 'Install WinUSB driver'.")
+    say("Instalando el controlador WinUSB (Windows pedira permiso de administrador)...", log)
+    import ctypes
+    args = '--name "STM32 BOOTLOADER" --vid 0x0483 --pid 0xDF11 --type 0 --silent'
+    r = ctypes.windll.shell32.ShellExecuteW(None, "runas", str(exe), args, None, 1)
+    if r <= 32:
+        raise Fail("No se pudo lanzar el instalador del controlador (permiso denegado?).")
+    for _ in range(60):
+        time.sleep(1)
+        if dfu_state() == "ok":
+            say("Controlador instalado: la radio ya se puede grabar.", log)
+            return
+    raise Fail("No pude confirmar el controlador. Si no funciona, usa Zadig (ver FLASHER.md).")
+
+
+# ------------------------------------------------------------------ ventana
 def gui():
     import tkinter as tk
     from tkinter import filedialog, messagebox, scrolledtext
     import threading
-    root = tk.Tk(); root.title("GALENA SDR - firmware tool")
-    box = scrolledtext.ScrolledText(root, width=80, height=18, state="disabled"); box.pack(padx=8, pady=8)
+    root = tk.Tk(); root.title("GALENA SDR - actualizador de firmware")
+    status = tk.Label(root, text="Buscando la radio...", font=("Segoe UI", 11, "bold"), anchor="w")
+    status.pack(fill="x", padx=10, pady=(10, 0))
+    tk.Label(root, text=HOW_DFU, wraplength=620, justify="left", fg="#555").pack(fill="x", padx=10)
+    box = scrolledtext.ScrolledText(root, width=84, height=16, state="disabled"); box.pack(padx=10, pady=8)
     btns = []
+    busy = [False]
 
     def log(m):
         root.after(0, lambda: (box.config(state="normal"), box.insert("end", m + "\n"), box.see("end"), box.config(state="disabled")))
 
     def task(fn, *a):
         def w():
-            for b in btns: b.config(state="disabled")
+            busy[0] = True
+            root.after(0, lambda: [b.config(state="disabled") for b in btns])
             try: fn(*a, log=log)
             except Fail as e: log("ERROR: %s" % e)
             except Exception as e: log("ERROR: %r" % e)
-            for b in btns: b.config(state="normal")
+            busy[0] = False
+            root.after(0, lambda: [b.config(state="normal") for b in btns])
         threading.Thread(target=w, daemon=True).start()
+
+    def poll():
+        def w():
+            try: st = dfu_state()
+            except Fail as e: st = str(e)
+            txt = {"ok": ("Radio detectada en modo DFU: lista.", "#0a7d2c"),
+                   "nodriver": ("Radio detectada, pero falta el controlador USB: pulsa 'Instalar controlador'.", "#b85c00"),
+                   "absent": ("Radio no detectada. Si esta encendida normalmente, al actualizar la pondre en DFU yo.", "#555")}.get(st, (st, "#b00020"))
+            root.after(0, lambda: status.config(text=txt[0], fg=txt[1]))
+        if not busy[0]:
+            threading.Thread(target=w, daemon=True).start()
+        root.after(2500, poll)
+
+    def do_update():
+        if messagebox.askyesno("Actualizar", "Se descargara la ultima version de GALENA SDR y se grabara en la radio.\n"
+                               "Si no hay respaldo del firmware actual, se hace primero.\n\nContinuar?"):
+            task(update)
 
     def do_flash():
         f = filedialog.askopenfilename(title="Firmware (.bin)", filetypes=[("Firmware", "*.bin")])
-        if f and messagebox.askyesno("Install", "Replace the firmware of the radio with\n%s ?" % f):
+        if f and messagebox.askyesno("Instalar archivo", "Reemplazar el firmware de la radio con\n%s ?" % f):
             task(flash, f)
 
     def do_restore():
-        if messagebox.askyesno("Restore", "Put the newest verified backup back on the radio?"):
+        if messagebox.askyesno("Restaurar", "Volver a grabar el ultimo respaldo verificado en la radio?"):
             task(restore, None)
 
-    fr = tk.Frame(root); fr.pack(pady=4)
-    for text, cmd in (("1. Back up the radio", lambda: task(backup)), ("2. Install GALENA...", do_flash),
-                      ("3. Restore the backup", do_restore)):
-        b = tk.Button(fr, text=text, width=24, command=cmd); b.pack(side="left", padx=4); btns.append(b)
-    log("Backups are kept in %s" % BACKUP_DIR)
+    big = tk.Button(root, text="Actualizar a la ultima version", font=("Segoe UI", 12, "bold"), height=2,
+                    bg="#2a6fdb", fg="white", command=do_update)
+    big.pack(fill="x", padx=10); btns.append(big)
+    fr = tk.Frame(root); fr.pack(pady=6)
+    items = [("Respaldar la radio", lambda: task(backup)), ("Instalar un archivo...", do_flash),
+             ("Restaurar el respaldo", do_restore)]
+    if os.name == "nt":
+        items.append(("Instalar controlador", lambda: task(install_driver)))
+    for text, cmd in items:
+        b = tk.Button(fr, text=text, width=22, command=cmd); b.pack(side="left", padx=4); btns.append(b)
+    log("Los respaldos se guardan en %s" % BACKUP_DIR)
+    poll()
     root.mainloop()
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
-    sub.add_parser("backup"); sub.add_parser("status")
+    sub.add_parser("backup"); sub.add_parser("status"); sub.add_parser("update"); sub.add_parser("driver")
     f = sub.add_parser("flash"); f.add_argument("file"); f.add_argument("--yes", action="store_true")
     f.add_argument("--no-backup-check", action="store_true")
     r = sub.add_parser("restore"); r.add_argument("file", nargs="?"); r.add_argument("--yes", action="store_true")
@@ -200,12 +346,16 @@ def main():
         return gui()
     try:
         if a.cmd == "status":
-            print("dfu-util:", find_dfu_util()); print("radio in DFU:", dfu_present())
-            print("verified backups:", *[p.name for p in verified_backups()] or ["none"])
+            print("dfu-util:", find_dfu_util()); print("estado de la radio:", dfu_state())
+            print("respaldos verificados:", *[p.name for p in verified_backups()] or ["ninguno"])
         elif a.cmd == "backup":
             backup()
+        elif a.cmd == "driver":
+            install_driver()
+        elif a.cmd == "update":
+            update()
         elif a.cmd in ("flash", "restore"):
-            if not a.yes and input("This replaces the firmware in the radio. Type yes: ").strip().lower() != "yes":
+            if not a.yes and input("Esto reemplaza el firmware de la radio. Escribe si: ").strip().lower() not in ("si", "sí", "yes"):
                 return 1
             flash(a.file, need_backup=not a.no_backup_check) if a.cmd == "flash" else restore(a.file)
     except Fail as e:
