@@ -11,7 +11,7 @@ Descarga `GalenaFlasher.exe` de **Releases**, ábrelo con la radio conectada por
 Suma de control SHA-256 de `GALENA-SDR_v0.4.0.bin`:
 
 ```
-PENDIENTE: se completa al compilar el .bin de la 0.4.0
+3e4118ac73a7a889a668a37a5f831283c41f68af9b68eb721a1667b22ee5b310
 ```
 
 ## 1. Poner la radio en modo DFU
@@ -55,6 +55,7 @@ Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.4.0.bin`.
 - **FT8 / FT4:** al tocar la zona de decodificación se abre una ventana con los últimos 50 llamados. Al tocar uno se ve su detalle (hora, SNR, locator, distancia, rumbo) y se puede ver en el mapa. El botón CLEAR borra la lista.
 - **RTTY:** el panorama pasa a ser un pequeño espectro de audio con cascada y dos líneas guía (mark y space) para centrar la señal.
 - **Decodificadores:** el tile "Decoder" del menú MODE abre un submenú con todos los decodificadores, en vez de cambiarlos con la perilla.
+- **Consola USB:** nuevos comandos `dec lrpt`, `lrpt sim [Es/N0]` (señal Meteor sintética por software, no emite nada por radio, para probar el decodificador) y `lrpt stop`.
 
 ## Novedades de la 0.3.1
 

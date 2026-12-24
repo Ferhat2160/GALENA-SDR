@@ -89,6 +89,12 @@ int main(void)
     CHECK(feed(&c, "mem 1 517000 fm\r") == CMD_BADARG, "mem bad mode");
     CHECK(feed(&c, "dec navtex\r") == CMD_DEC && c.arg == 13, "dec navtex");
     CHECK(feed(&c, "dec wefax\r") == CMD_DEC && c.arg == 14, "dec wefax");
+    CHECK(feed(&c, "dec lrpt\r") == CMD_DEC && c.arg == 15, "dec lrpt");
+    CHECK(feed(&c, "lrpt sim\r") == CMD_LRPT_SIM && c.arg == 10, "lrpt sim (default 10 dB)");
+    CHECK(feed(&c, "lrpt sim 6\r") == CMD_LRPT_SIM && c.arg == 6, "lrpt sim 6");
+    CHECK(feed(&c, "lrpt sim 99\r") == CMD_BADARG, "lrpt sim range");
+    CHECK(feed(&c, "lrpt stop\r") == CMD_LRPT_SIM && c.arg == -1, "lrpt stop");
+    CHECK(feed(&c, "lrpt foo\r") == CMD_BADARG, "lrpt bad word");
     CHECK(feed(&c, "gain 0x\r") == CMD_BADARG, "bare 0x");
     CHECK(feed(&c, "out spk\r") == CMD_OUT && c.arg == 1, "out spk");
     CHECK(feed(&c, "OUT Both\r") == CMD_OUT && c.arg == 2, "out both");

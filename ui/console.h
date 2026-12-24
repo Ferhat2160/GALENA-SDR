@@ -33,6 +33,7 @@ typedef enum {
     CMD_GAIN, CMD_ATT, CMD_LNA, CMD_MIXER, CMD_TUNE,
     CMD_TONE, CMD_SPK, CMD_CODEC, CMD_OUT, CMD_PREAMP, CMD_MODE, CMD_UTC, CMD_PRESEL,
     CMD_STATUS, CMD_SAVE, CMD_FRAM, CMD_FRAMSCAN, CMD_DEC, CMD_USBAUDIO, CMD_MYCALL, CMD_QTH,
+    CMD_LRPT_SIM,                               /* arg = Es/N0 in dB (0..40) of the synthetic Meteor signal, -1: stop it */
     CMD_SFI,                                    /* arg = solar flux 60..300 (0: show the current value) */
     CMD_TZ,                                     /* arg = hours from UTC, -12..14 (100: show the current value) */
     CMD_SAT,                                  /* arg = N (1..8) | (mode + 1) << 8 (0: clear), arg2 = Hz, name in g_con_text; N = 0: list */
