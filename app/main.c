@@ -21,6 +21,8 @@
 #include "ftx_rx.h"
 #include "cw_rx.h"
 #include "rtty_rx.h"
+#include "rtty_scope.h"
+#include "rtty_view.h"
 #include "navtex_rx.h"
 #include "wefax_rx.h"
 #include "wspr_rx.h"
@@ -78,6 +80,7 @@ static volatile bool s_ap_pending;
 static volatile float s_level_dbfs = -120.0f; /* passband level for the squelch (main loop, 4 Hz) */
 __attribute__((section(".axisram"))) static cw_rx_t   s_cw;
 __attribute__((section(".axisram"))) static rtty_rx_t s_rtty;
+__attribute__((section(".axisram"))) static rtty_scope_t s_rscope;      /* audio spectrum around the RTTY tones (tuning view) */
 __attribute__((section(".axisram"))) static navtex_rx_t s_navtex;
 static volatile bool s_running;
 
@@ -329,6 +332,7 @@ static void siq_set_shifts(void)
     wide_iq_set_iq(&s_wiq, s_rx.iq_swap, s_rx.q_invert);
 }
 
+static void spec_marks(void);
 static void retune(void)
 {
     uint32_t dial = s_set.freq_hz;
@@ -349,6 +353,13 @@ static void retune(void)
     if (s_sstv) sstv_rx_reset(s_sstv);
     if (s_aprs) aprs_rx_reset(s_aprs);
     if (s_horus) horus_rx_reset(s_horus);
+    s_st.centre_hz = dial; s_st.hz_per_col = spec_fft_hz_per_col(s_set.zoom);
+    spec_marks();
+}
+
+/* tuned-frequency marker and passband shading of the RF panorama (RTTY shows the audio scope instead: none) */
+static void spec_marks(void)
+{
     float hpc = spec_fft_hz_per_col(s_set.zoom);
     s_spec.marker_x = 240;                            /* the spectrum is centred on the dial (spec_fft) */
     /* passband shading */
@@ -361,7 +372,7 @@ static void retune(void)
     }
     s_spec.band_x0 = s_spec.marker_x < 0 ? -1 : s_spec.marker_x + (int)lroundf(a / hpc);
     s_spec.band_x1 = s_spec.marker_x < 0 ? -1 : s_spec.marker_x + (int)lroundf(b / hpc);
-    s_st.centre_hz = dial; s_st.hz_per_col = hpc;
+    if (s_set.decoder == DEC_RTTY) s_spec.marker_x = s_spec.band_x0 = s_spec.band_x1 = -1;
 }
 
 static void on_text(const char *t, void *u) { (void)u; ui_decode_text(t); rtt_printf("%s", t); }
@@ -983,6 +994,8 @@ static void start_decoder(int dec)
         /* defaults are for LSB reception; USB inverts mark/space */
         c.reverse = (s_set.mode == DM_USB) ^ (s_set.rtty_rev != 0);
         rtty_rx_init(&s_rtty, &c, on_text, NULL);
+        rtty_scope_init(&s_rscope);
+        memset(s_spec.wf, 0, sizeof s_spec.wf);
     } else if (dec == DEC_NAVTEX) {
         navtex_rx_cfg_t c; navtex_rx_default_cfg(&c);       /* USB, dial 1 kHz below: tones 915 / 1085 Hz */
         c.sample_rate = RX_FS_OUT;
@@ -1083,7 +1096,7 @@ static void apply_settings(void)
     if (CH(mycall)) ftx_rx_set_mycall(s_set.mycall);
     if (CH(decoder) || (s_set.decoder == DEC_LRPT && CH(lrpt_qpsk)) || ((s_set.decoder == DEC_CW || s_set.decoder == DEC_RTTY) &&
                         (CH(mode) || CH(bw_lo) || CH(bw_hi) || CH(rtty_baud_i) || CH(rtty_shift_i) || CH(rtty_rev))))
-        start_decoder(s_set.decoder);
+        { start_decoder(s_set.decoder); spec_marks(); if (CH(decoder)) memset(s_spec.wf, 0, sizeof s_spec.wf); }
     if (CH(wfm_stereo)) rx_locked(rx_set_stereo, s_set.wfm_stereo);
     if (CH(notch_on) || CH(notch_hz)) {
         NVIC_DisableIRQ(DMA2_Stream5_IRQn);
@@ -1621,7 +1634,14 @@ int main(void)
             int64_t t0 = w_utc - (int64_t)(w - rd) * 1000 / RX_FS_OUT;
             if (s_set.decoder == DEC_FT8 || s_set.decoder == DEC_FT4) ftx_rx_push(buf, n, t0);
             else if (s_set.decoder == DEC_CW) cw_rx_push(&s_cw, buf, n);
-            else if (s_set.decoder == DEC_RTTY) rtty_rx_push(&s_rtty, buf, n);
+            else if (s_set.decoder == DEC_RTTY) {
+                rtty_rx_push(&s_rtty, buf, n);
+                static float rcols[RSC_COLS];                 /* the tuning scope: audio around mark and space */
+                static const float SH[] = { 85, 170, 425, 450, 850 };
+                if (rtty_scope_push(&s_rscope, buf, (int)n, (float)RX_FS_OUT, RTTY_CENTRE_HZ, rtty_view_span(SH[s_set.rtty_shift_i]), rcols)) {
+                    spec_push(&s_spec, rcols); ui_spectrum_updated();
+                }
+            }
             else if (s_set.decoder == DEC_NAVTEX) navtex_rx_push(&s_navtex, buf, n);
             else if (s_set.decoder == DEC_WEFAX && s_wefax) wefax_rx_push(s_wefax, buf, n);
             else if (s_set.decoder == DEC_WSPR) wspr_rx_push(buf, n, t0);
@@ -1694,7 +1714,7 @@ int main(void)
             static float cols[SPEC_COLS];
             spec_fft_columns(s_snap, s_rx.iq_swap, s_rx.q_invert, s_set.zoom, (float)((int64_t)s_set.freq_hz - (int64_t)s_real_lo), cols);
             s_snap_ready = false;
-            if (wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
+            if (s_set.decoder != DEC_RTTY && wf_skip++ >= s_set.wtf_delay) { spec_push(&s_spec, cols); wf_skip = 0; ui_spectrum_updated(); }
             s_st.snr_db = snr_from_columns(cols);
         }
         /* panorama request: 10 fps; ECO 5 fps, MAX ECO 2.5 fps; none while the screen is dimmed (nobody is looking) */
@@ -1891,7 +1911,7 @@ int main(void)
                 ui_splash_show(); splash = true; splash_at = now_ms;
                 lcd_backlight(s_set.bright_max);
             }
-            else do_action(ui_touch(tp.x, tp.y, down));
+            else { ui_touch_second(down && raw && tp.two, tp.x2, tp.y2); do_action(ui_touch(tp.x, tp.y, down)); }
             if (armed && !was_down) rtt_printf("touch %d,%d\n", tp.x, tp.y);
             was_down = down;
         }

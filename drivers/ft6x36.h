@@ -18,7 +18,7 @@ void touch_reset_pin(bool high);                          /* PC7 */
 bool touch_int_pin(void);                                 /* PC8 level */
 void touch_delay_ms(uint32_t ms);
 
-typedef struct { bool down; uint16_t x, y; uint8_t points; } touch_t;
+typedef struct { bool down; uint16_t x, y; uint8_t points; bool two; uint16_t x2, y2; } touch_t;   /* two: a second finger is down at x2,y2 (pinch) */
 
 /* returns chip id (0x36/0x64) or 0 if not found */
 uint8_t ft6x36_init(void);

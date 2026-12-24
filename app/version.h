@@ -2,5 +2,5 @@
  * Minor change: raise the last number (0.3.1, 0.3.2). Important change: raise the middle one (0.4). */
 #ifndef GALENA_VERSION_H
 #define GALENA_VERSION_H
-#define GALENA_VERSION "0.3.1"
+#define GALENA_VERSION "0.4.0"
 #endif
