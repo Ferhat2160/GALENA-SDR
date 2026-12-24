@@ -38,6 +38,7 @@
 #include "wide_iq.h"
 #include "mesh_rx.h"
 #include "lrpt_rx.h"
+#include "lrpt_demo.h"
 #include "version.h"
 #include "horus_rx.h"
 #include "audio_proc.h"
@@ -80,7 +81,7 @@ static volatile bool s_ap_pending;
 static volatile float s_level_dbfs = -120.0f; /* passband level for the squelch (main loop, 4 Hz) */
 __attribute__((section(".axisram"))) static cw_rx_t   s_cw;
 __attribute__((section(".axisram"))) static rtty_rx_t s_rtty;
-__attribute__((section(".axisram"))) static rtty_scope_t s_rscope;      /* audio spectrum around the RTTY tones (tuning view) */
+static rtty_scope_t *s_rscope;                 /* audio spectrum around the RTTY tones (tuning view): heap, only while RTTY is selected */
 __attribute__((section(".axisram"))) static navtex_rx_t s_navtex;
 static volatile bool s_running;
 
@@ -159,6 +160,8 @@ static ais_rx_t *s_ais[2];
 static wide_iq_t s_wiq;                      /* MESH: full-rate 160 kHz I/Q tap */
 static wide_iq_sample_t *s_wiq_ring;
 static mesh_rx_t *s_mesh;
+static lrpt_demo_t *s_demo;                  /* `lrpt sim`: a synthetic Meteor signal replaces the radio's I/Q */
+static uint32_t s_demo_t, s_demo_due, s_demo_say;
 static lrpt_rx_t *s_lrpt;                    /* LRPT (heap while selected): shares the wide_iq ring, draws into s_sstv_img */
 #define WIQ_RING WIDE_IQ_RING_DEFAULT
 #define AIS_SPLIT_HZ 25000                   /* dial 162.000: A 161.975, B 162.025 */
@@ -887,8 +890,29 @@ static void lrpt_on_time(int h, int m, int s, int ms, void *u)
     snprintf(s_lr_time, sizeof s_lr_time, "satellite %02d:%02d:%02d", h, m, s);
 }
 
+/* `lrpt sim` does not use the radio's I/Q: hand its 64 KB ring back to the heap while it runs, and take it again after. */
+static void wiq_give_back(void)
+{
+    if (!s_wiq_ring) return;
+    NVIC_DisableIRQ(DMA2_Stream5_IRQn);
+    wide_iq_enable(&s_wiq, 0);
+    wide_iq_attach(&s_wiq, NULL, 0);
+    NVIC_EnableIRQ(DMA2_Stream5_IRQn);
+    free(s_wiq_ring); s_wiq_ring = NULL;
+}
+static void wiq_take_again(void)
+{
+    if (s_wiq_ring || !s_lrpt) return;
+    s_wiq_ring = malloc(WIQ_RING * sizeof *s_wiq_ring);
+    if (!s_wiq_ring) return;
+    wide_iq_attach(&s_wiq, s_wiq_ring, WIQ_RING);
+    wide_iq_flush(&s_wiq);
+    wide_iq_enable(&s_wiq, 1);
+}
+
 static void lrpt_stop(void)
 {
+    if (s_demo) { lrpt_demo_stop(s_demo); s_demo = NULL; }
     ui_sstv_attach(NULL);
     free(s_lrpt); s_lrpt = NULL;
     if (s_sstv_img && !s_sstv && !s_wefax) { free(s_sstv_img); s_sstv_img = NULL; }
@@ -901,7 +925,13 @@ static bool lrpt_start(void)
     s_lrpt = malloc(sizeof *s_lrpt);
     s_sstv_img = s_lrpt ? calloc(UI_SSTV_W * UI_SSTV_H, sizeof *s_sstv_img) : NULL;
     s_wiq_ring = s_sstv_img ? malloc(WIQ_RING * sizeof *s_wiq_ring) : NULL;
-    if (!s_wiq_ring) { free(s_sstv_img); s_sstv_img = NULL; free(s_lrpt); s_lrpt = NULL; return false; }
+    if (!s_wiq_ring) {
+        struct mallinfo mi = mallinfo();
+        rtt_printf("lrpt: no heap: needs %lu + %lu + %lu bytes (decoder, picture, I/Q ring); %lu in use, %lu free\n", (unsigned long)sizeof *s_lrpt,
+                   (unsigned long)(UI_SSTV_W * UI_SSTV_H * sizeof *s_sstv_img), (unsigned long)(WIQ_RING * sizeof *s_wiq_ring),
+                   (unsigned long)mi.uordblks, (unsigned long)(mi.fordblks + heap_unclaimed()));
+        free(s_sstv_img); s_sstv_img = NULL; free(s_lrpt); s_lrpt = NULL; return false;
+    }
     static const lrpt_img_cbs_t cbs = { lrpt_on_mcu, lrpt_on_time };
     lrpt_rx_init(s_lrpt, &cbs, NULL, !s_set.lrpt_qpsk);
     s_lr_top = 0; s_lr_maxrow = 0; s_lr_pass = 0; s_lr_time[0] = 0;
@@ -966,6 +996,7 @@ static void start_decoder(int dec)
     aprs_stop();
     lrpt_stop();
     mesh_stop();
+    free(s_rscope); s_rscope = NULL;                 /* give the RTTY scope's 40 KB back: LRPT needs the heap */
     {   /* FT8/FT4 time budget: the decoder ring holds 2.05 s of audio (agent measurement:
          * crowded FT8 slot ~1.1-2.0 s on the M7 without a budget) */
         ftx_rx_opts_t o; ftx_rx_default_opts(&o);
@@ -994,7 +1025,8 @@ static void start_decoder(int dec)
         /* defaults are for LSB reception; USB inverts mark/space */
         c.reverse = (s_set.mode == DM_USB) ^ (s_set.rtty_rev != 0);
         rtty_rx_init(&s_rtty, &c, on_text, NULL);
-        rtty_scope_init(&s_rscope);
+        s_rscope = malloc(sizeof *s_rscope);
+        if (s_rscope) rtty_scope_init(s_rscope);
         memset(s_spec.wf, 0, sizeof s_spec.wf);
     } else if (dec == DEC_NAVTEX) {
         navtex_rx_cfg_t c; navtex_rx_default_cfg(&c);       /* USB, dial 1 kHz below: tones 915 / 1085 Hz */
@@ -1440,6 +1472,20 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         return; }
     case CMD_MODE: { static const uint8_t M[7] = { DM_AM, DM_USB, DM_LSB, DM_NFM, DM_WFM, DM_CW, DM_SAM }; s_set.mode = M[ra]; break; }
     case CMD_DEC:  s_set.decoder = (uint8_t)ra; break;
+    case CMD_LRPT_SIM:
+        if (ra < 0) { if (s_demo) { lrpt_demo_stop(s_demo); s_demo = NULL; } wiq_take_again(); rtt_printf("lrpt sim: stopped\n> "); return; }
+        if (s_set.decoder != DEC_LRPT || !s_lrpt) { rtt_printf("lrpt sim: choose the LRPT decoder first (dec lrpt)\n> "); return; }
+        if (s_demo) { lrpt_demo_stop(s_demo); s_demo = NULL; }
+        {   static const lrpt_img_cbs_t cbs = { lrpt_on_mcu, lrpt_on_time };
+            lrpt_rx_init(s_lrpt, &cbs, NULL, !s_set.lrpt_qpsk);
+            lrpt_clear_img(); s_lr_top = 0; s_lr_maxrow = 0; s_lr_pass = 0; }
+        wiq_give_back();
+        s_demo = lrpt_demo_start(ra, 2750);
+        if (!s_demo) { struct mallinfo mi = mallinfo(); rtt_printf("lrpt sim: no memory (%lu in use, %lu free)\n> ", (unsigned long)mi.uordblks, (unsigned long)(mi.fordblks + heap_unclaimed())); wiq_take_again(); return; }
+        s_demo_t = board_millis(); s_demo_due = 0; s_demo_say = s_demo_t;
+        if (s_demo) rtt_printf("lrpt sim: sending the test card (Es/N0 %d dB, +2750 Hz, about 30 s)\n> ", (int)ra);
+        else rtt_printf("lrpt sim: no memory\n> ");
+        return;
     case CMD_MYCALL: {
         uint32_t a[2] = { (uint32_t)ra, (uint32_t)ra2 };
         memset(s_set.mycall, 0, sizeof s_set.mycall);
@@ -1638,7 +1684,7 @@ int main(void)
                 rtty_rx_push(&s_rtty, buf, n);
                 static float rcols[RSC_COLS];                 /* the tuning scope: audio around mark and space */
                 static const float SH[] = { 85, 170, 425, 450, 850 };
-                if (rtty_scope_push(&s_rscope, buf, (int)n, (float)RX_FS_OUT, RTTY_CENTRE_HZ, rtty_view_span(SH[s_set.rtty_shift_i]), rcols)) {
+                if (s_rscope && rtty_scope_push(s_rscope, buf, (int)n, (float)RX_FS_OUT, RTTY_CENTRE_HZ, rtty_view_span(SH[s_set.rtty_shift_i]), rcols)) {
                     spec_push(&s_spec, rcols); ui_spectrum_updated();
                 }
             }
@@ -1668,11 +1714,23 @@ int main(void)
             const uint32_t t0 = board_millis();
             for (int lim = 0; lim < 24 && (k = wide_iq_read(&s_wiq, wb, 1024)) > 0; ++lim) {
                 if (s_mesh) mesh_rx_process(s_mesh, wb, k);
-                else {
+                else if (!s_demo) {                       /* (with `lrpt sim` the radio's samples are dropped) */
                     lrpt_rx_push_iq(s_lrpt, wb, (int)k);
                     if (board_millis() - t0 >= 8u) break;     /* leave the screen and the touch their turn: the ring drops samples if we are slow */
                 }
             }
+        }
+        if (s_lrpt && s_demo) {                         /* synthetic signal, produced in real time (160 samples per ms) */
+            __attribute__((section(".axisram"))) static int16_t db[2 * 512];
+            const uint32_t now = board_millis();
+            uint32_t el = now - s_demo_t; s_demo_t = now;
+            if (el > 100u) el = 100u;
+            s_demo_due += el * 160u;
+            while (s_demo_due >= 512u && board_millis() - now < 8u) {
+                lrpt_demo_read(s_demo, db, 512); lrpt_rx_push_iq(s_lrpt, db, 512); s_demo_due -= 512u;
+            }
+            if (s_demo_due > 160u * 200u) s_demo_due = 0;                    /* cannot keep up: do not pile up */
+            if (now - s_demo_say >= 5000u) { s_demo_say = now; rtt_printf("lrpt sim: %d%% of the picture sent\n", lrpt_demo_percent(s_demo)); }
         }
         if ((s_set.decoder == DEC_FT8 || s_set.decoder == DEC_FT4) && ftx_rx_decode_pending()) {
             s_st.decoder_busy = true; ui_draw();

@@ -19,8 +19,10 @@ const char CONSOLE_HELP[] =
     "  out hp|spk|both  audio output (as the stock output selector)\r\n"
     "  preamp on|off RF preamp (PE0, stock HARD menu PREAMP)\r\n"
     "  mode am|usb|lsb|nfm|wfm|cw|sam  demodulator\r\n"
-    "  dec off|cw|rtty|ft8|ft4|wspr|sonde|horus|aprs|ais|pocsag|sstv|mesh|navtex|wefax\r\n"
+    "  dec off|cw|rtty|ft8|ft4|wspr|sonde|horus|aprs|ais|pocsag|sstv|mesh|navtex|wefax|lrpt\r\n"
     "                decoder\r\n"
+    "  lrpt sim [N]  with dec lrpt: a synthetic Meteor signal (Es/N0 N dB, default 10) instead of the radio, to test\r\n"
+    "                the decoder and the picture without a satellite;  lrpt stop  ends it\r\n"
     "  mem N HZ MODE BAND memory N (1..50) = HZ in MODE (am|usb|lsb|nfm|wfm|cw|sam);\r\n"
     "  mem N off     clear memory N\r\n"
     "  sat               list the satellites (MODE > TOOLS > Satellites shows passes and tracks the Doppler)\r\n"
@@ -161,9 +163,19 @@ static cmd_t parse(cline_t *c)
         c->arg = v;
         return CMD_TZ;
     }
+    if (argp && eq(w, "lrpt")) {
+        if (eq(argp, "stop")) { c->arg = -1; return CMD_LRPT_SIM; }
+        if (argp[0] == 's' && argp[1] == 'i' && argp[2] == 'm' && (argp[3] == 0 || argp[3] == ' ')) {
+            int32_t v = 10; const char *q = argp + 3;
+            while (*q == ' ') q++;
+            if (*q && (!number(q, &v) || v > 40)) return CMD_BADARG;
+            c->arg = v; return CMD_LRPT_SIM;
+        }
+        return CMD_BADARG;
+    }
     if (argp && eq(w, "dec")) {
         static const char *const D[] = { "off", "cw", "rtty", "ft8", "ft4", "wspr", "sonde", "horus",
-                                         "aprs", "ais", "pocsag", "sstv", "mesh", "navtex", "wefax" };
+                                         "aprs", "ais", "pocsag", "sstv", "mesh", "navtex", "wefax", "lrpt" };
         for (int i = 0; i < (int)(sizeof D / sizeof D[0]); ++i) if (eq(argp, D[i])) { c->arg = i; return CMD_DEC; }
         return CMD_BADARG;
     }
