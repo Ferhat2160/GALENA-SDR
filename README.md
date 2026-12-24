@@ -166,7 +166,19 @@ Solo se ha probado con la pantalla ILI9488 original y no se ha verificado en otr
 
 ## Instalar el firmware
 
-Guía rápida con **STM32CubeProgrammer** y **dfu-util**, usando el `.bin` de [Releases](../../releases): [docs/INSTALAR.md](docs/INSTALAR.md).
+### Forma recomendada: GalenaFlasher.exe (Windows)
+
+La manera más fácil, sin escribir direcciones ni puertos:
+
+1. Descarga `GalenaFlasher.exe` de [Releases](../../releases) y ábrelo.
+2. Conecta la radio por USB (encendida normalmente, con GALENA, o en modo DFU).
+3. Pulsa **Actualizar a la última versión**.
+
+El programa pone la radio en DFU por sí solo, hace un respaldo de tu firmware actual si todavía no tienes uno, descarga la última versión, comprueba su suma SHA-256 y la graba. Más detalles, el controlador USB de la primera vez (Zadig) y los otros botones: [tools/FLASHER.md](tools/FLASHER.md).
+
+### Otras formas
+
+Si prefieres hacerlo a mano, con **STM32CubeProgrammer** o **dfu-util** y el `.bin` de [Releases](../../releases): [docs/INSTALAR.md](docs/INSTALAR.md). El resto de esta sección explica los pasos manuales.
 
 ### Respaldar el firmware de fábrica
 
