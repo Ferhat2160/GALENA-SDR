@@ -38,4 +38,13 @@ def fake_run(a): calls.append(" ".join(a[:4])); return 0, "File downloaded succe
 g.run = fake_run
 g.update(log=lambda m: None)
 chk(calls[0] == "dfu" and "backup" in calls and calls[-1].startswith("-a 0 -s 0x08000000:leave"), "update: DFU, respaldo, grabado en 0x08000000: %s" % calls)
+class P:
+    def __init__(s, dev, vid=None, pid=None, product=None, desc=None, itf=None, loc=None):
+        s.device, s.vid, s.pid, s.product, s.description, s.interface, s.location = dev, vid, pid, product, desc, itf, loc
+ps = [P("COM3", 0x0403, 0x6001, desc="USB Serial Port"), P("COM8", 0x1209, 0x0001, "SDR", "USB Serial Device (COM8)", loc="1-2:x.2"),
+      P("COM7", 0x1209, 0x0001, "SDR", "USB Serial Device (COM7)", loc="1-2:x.0")]
+got = [p.device for p in g.find_console_ports(ps)]
+chk(got == ["COM7", "COM8"], "puertos de la radio por VID:PID, consola (x.0) primero: %s" % got)
+chk(g.find_console_ports([P("COM3", 0x0403, 0x6001)]) == [], "ignora otros puertos serie")
+chk([p.device for p in g.find_console_ports([P("/dev/ttyACM0", product="Galena_SDR")])] == ["/dev/ttyACM0"], "nombre antiguo sigue valiendo")
 print("flasher tests:", "OK" if ok else "FAILED"); sys.exit(0 if ok else 1)

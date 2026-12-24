@@ -22,7 +22,8 @@ from pathlib import Path
 FLASH_BASE = 0x08000000
 FLASH_SIZE = 0x200000                       # STM32H743VIT6: 2 MiB
 DFU_ID = "0483:df11"
-USB_NAMES = ("Galena_SDR", "Cooee_SDR", "Malahit_open_firmware")
+USB_NAMES = ("Galena_SDR", "Galena SDR", "Cooee_SDR", "Malahit_open_firmware")
+FW_USB_IDS = ((0x1209, 0x0001),)            # VID:PID of the open firmware (app/usb_desc.c): two CDC ports, console first
 BACKUP_DIR = Path.home() / "GalenaSDR_backups"
 REPO = "selenium2106/GALENA-SDR"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
@@ -72,6 +73,24 @@ def dfu_present():
     return dfu_state() == "ok"
 
 
+def find_console_ports(ports):
+    """Puertos serie de la radio, el de la consola primero. El firmware abierto tiene dos puertos CDC con el mismo
+    VID:PID: la interfaz 0 (consola y registro, entiende 'dfu') y la 2 (CAT Kenwood). Windows pone nombres genericos
+    ('USB Serial Device'), asi que se busca por VID:PID y por los nombres de las versiones anteriores."""
+    def mine(p):
+        if (getattr(p, "vid", None), getattr(p, "pid", None)) in FW_USB_IDS:
+            return True
+        txt = "%s%s%s" % (p.product or "", p.description or "", p.interface or "")
+        return any(n in txt for n in USB_NAMES)
+    def key(p):
+        loc = getattr(p, "location", "") or ""
+        itf = (getattr(p, "interface", "") or "").lower()
+        cat = "cat" in itf or loc.endswith(".2")
+        m = re.search(r"(\d+)$", p.device or "")
+        return (cat, int(m.group(1)) if m else 0, p.device or "")
+    return sorted((p for p in ports if mine(p)), key=key)
+
+
 def enter_dfu(log=print):
     """Deja la radio visible como dispositivo DFU: se lo pide al firmware en marcha o explica como hacerlo."""
     st = dfu_state()
@@ -84,10 +103,22 @@ def enter_dfu(log=print):
     try:
         from serial.tools import list_ports
         import serial
-        for p in list_ports.comports():
-            if any(n in ((p.product or "") + (p.description or "") + (p.interface or "")) for n in USB_NAMES):
+        ports = find_console_ports(list_ports.comports())
+        if not ports:
+            say("No encuentro el puerto USB de la radio (VID:PID 1209:0001).", log)
+        for p in ports:
+            say("Mando el comando dfu por %s..." % p.device, log)
+            try:
                 with serial.Serial(p.device, 115200, timeout=1) as s:
                     time.sleep(0.5); s.write(b"dfu\r"); s.flush()
+            except Exception as e:
+                say("  no pude usar %s (%s)" % (p.device, e), log)
+                continue
+            for _ in range(8):                     # the radio restarts into the bootloader within a second or two
+                time.sleep(0.5)
+                if dfu_state() != "absent":
+                    break
+            if dfu_state() != "absent":
                 break
     except ImportError:
         say("pyserial no esta instalado: no puedo mandar el comando dfu.", log)
