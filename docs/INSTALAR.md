@@ -2,6 +2,10 @@
 
 Para la Malahit DSP1 (STM32H743VIT6). El archivo `GALENA-SDR_v0.3.1.bin` está en la sección **Releases** del repositorio. Se graba en la dirección **`0x08000000`**.
 
+## Lo más fácil: GalenaFlasher.exe (Windows)
+
+Descarga `GalenaFlasher.exe` de **Releases**, ábrelo con la radio conectada por USB y pulsa **Actualizar a la última versión**. Se encarga del modo DFU, del respaldo, de la descarga, de la comprobación SHA-256 y de la grabación. Ver [tools/FLASHER.md](../tools/FLASHER.md). Lo que sigue es el método manual.
+
 > **Antes de nada, respalda el firmware de fábrica** (ver el README). Sin copia no hay vuelta atrás. Este firmware no se ha probado en todas las variantes de la placa.
 
 Suma de control SHA-256 de `GALENA-SDR_v0.3.1.bin`:
