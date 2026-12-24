@@ -27,7 +27,7 @@ jobs:
       - name: Tests
         run: python tools/test_flasher.py
       - name: Build
-        run: pyinstaller --onefile --windowed --name GalenaFlasher --add-binary "dfu-util.exe;." --add-binary "libusb-1.0.dll;." tools/galena_flasher.py
+        run: pyinstaller --onefile --windowed --paths tools --hidden-import flasher_i18n --name GalenaFlasher --add-binary "dfu-util.exe;." --add-binary "libusb-1.0.dll;." tools/galena_flasher.py
       - uses: actions/upload-artifact@v4
         with: { name: GalenaFlasher, path: dist/GalenaFlasher.exe }
       - name: Attach to the release
