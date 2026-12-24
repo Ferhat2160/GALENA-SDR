@@ -62,11 +62,12 @@ const char *dfu_boot_pa1_reads(void) { return s_reads; }
 void dfu_boot_check(void)
 {
     RCC->AHB4ENR |= RCC_AHB4ENR_GPIOAEN | RCC_AHB4ENR_GPIOCEN; (void)RCC->AHB4ENR;
+    bkp_access();
+    board_off_check();                       /* powered off and woken by the watchdog: back to Standby */
     /* power hold first, so the radio stays on in the bootloader (stock 0x080093a0) */
     GPIOC->BSRR = 1u << 6;
     GPIOC->MODER = (GPIOC->MODER & ~(3u << 12)) | (1u << 12);
 
-    bkp_access();
     if (RTC->BKP0R == DFU_MAGIC) {
         RTC->BKP0R = 0;
         jump_to_rom();

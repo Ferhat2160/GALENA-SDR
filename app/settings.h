@@ -14,6 +14,9 @@
 #define SET_FRAM_SIZE   0x0400u
 #define SET_MAGIC       0x4D4C4831u          /* "MLH1" */
 #define SET_VERSION     1u
+#ifndef COOEE_HN
+#define COOEE_HN 1                           /* 0: no neural NR in this build (make HN=0) */
+#endif
 #define SET_NMEM        50u                  /* BAND memory cells: 5 pages of 10 (manual §5.6) */
 #define SET_MEM_NAVTEX  30u                  /* page 4: NAVTEX / HF MSI (defaults) */
 #define SET_MEM_WEFAX   40u                  /* page 5: BoM radiofax VMC, VMW (defaults) */

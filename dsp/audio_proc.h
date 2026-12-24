@@ -21,6 +21,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "ap_hamnoise.h"
 
 #define AP_FS             16000     /* audio sample rate (Hz) */
 
@@ -81,6 +82,11 @@ typedef enum { AP_NRM_CLASSIC = 0,  /* Wiener, decision-directed, gated noise tr
                AP_NRM_VOICE,        /* Wiener + voice-band shaping, speech-aware gate */
                AP_NRM_STOCK,        /* the Malahit stock firmware's recipe: min-statistics + MMSE gain, deep floor, fast gain */
                AP_NRM_COUNT } ap_nr_model_t;
+/* NEURAL (the Cooee NR voice network / HamNoise CW model, ap_hamnoise.h) is not one of ap_nr's
+ * spectral models: it sits just past them, so ap_nr never sees it. The settings and the AUDIO menu
+ * count AP_NRM_TOTAL models. */
+#define AP_NRM_NEURAL  AP_NRM_COUNT
+#define AP_NRM_TOTAL   (AP_NRM_COUNT + 1)
 #define AP_MS_SUB    6              /* minimum statistics: sub-windows ... */
 #define AP_MS_FRAMES 32             /* ... of 32 frames (256 ms) = 1.5 s window */
 
@@ -234,6 +240,7 @@ typedef struct {
     ap_anf_t anf;
     float    mixdl[AP_NR_DELAY]; int mixpos;   /* original audio, delayed like the speech NR */
     ap_nr_kind_t nr_kind;
+    ap_hn_t *hn;                    /* neural NR: heap, only while it is wanted (audio_proc_attach_hn); NULL = none */
     int      nr_active;
     int      open;                  /* combined gate state after the last block */
     /* stereo (WFM): side channel S = (L-R)/2 follows the mid channel's AGC gain,
@@ -244,6 +251,11 @@ typedef struct {
 
 void ap_config_default(ap_config_t *c);
 /* Returns 0, or -1 if the NR FFT could not be set up. Applies ap_config_default(). */
+float ap_hn_wet_for_level(int level);   /* NEURAL level 1..10 -> model share (dB-spaced floor) */
+/* The neural state (47 KB) is not part of audio_proc_t: the caller allocates and ap_hn_init()s it while
+ * NEURAL is wanted and attaches it here (audio interrupt masked), and detaches (NULL) and frees it after. */
+void audio_proc_attach_hn(audio_proc_t *ap, ap_hn_t *hn);
+
 int  audio_proc_init(audio_proc_t *ap);
 /* Apply a new configuration. Cheap (EQ redesign only on preset change); call it from
  * the context that runs audio_proc_run, or between blocks. */

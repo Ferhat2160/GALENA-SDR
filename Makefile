@@ -25,14 +25,16 @@ DEFS   += -DFW_GIT_REV='"$(GIT_REV)"'
 # rebuild main.o and usb_cdc.o (they print the label) whenever the revision changes
 REV_STAMP := $(shell mkdir -p build && if [ "$$(cat build/.git_rev 2>/dev/null)" != "$(GIT_REV)" ]; then echo "$(GIT_REV)" > build/.git_rev; fi; echo build/.git_rev)
 INC     = -Iapp -Ihal -Idrivers -Idsp -Idecoders -Iui -I$(FT8) -I$(TUSB) \
-          -I$(TP)/CMSIS_5/CMSIS/Core/Include -I$(TP)/cmsis_device_h7/Include
+          -I$(TP)/CMSIS_5/CMSIS/Core/Include -I$(TP)/cmsis_device_h7/Include \
+          -I$(TP)/hamnoise/include
 CFLAGS  = $(MCU) $(DEFS) $(INC) -std=gnu11 -O2 -g3 -Wall -Wextra -Wno-unused-parameter \
           -ffunction-sections -fdata-sections -fsingle-precision-constant -MMD -MP
 LDFLAGS = $(MCU) -T linker/STM32H743VITx_FLASH.ld -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map \
           -specs=nano.specs -u _printf_float -Wl,--print-memory-usage
 
 SRC = $(wildcard app/*.c hal/*.c drivers/*.c decoders/*.c ui/*.c) dsp/rx_chain.c dsp/rds.c dsp/audio_out.c dsp/spec_fft.c dsp/wide_iq.c \
-      dsp/audio_proc.c dsp/ap_nr.c dsp/noise_blanker.c dsp/sonde_iq.c \
+      dsp/audio_proc.c dsp/ap_nr.c dsp/ap_hamnoise.c dsp/ap_hamnoise_net.c dsp/ap_cnr.c dsp/noise_blanker.c dsp/sonde_iq.c \
+      $(TP)/hamnoise/src/denoise_audio.c $(TP)/hamnoise/src/denoise_gru.c \
       $(FT8)/ft8/constants.c $(FT8)/ft8/crc.c $(FT8)/ft8/decode.c $(FT8)/ft8/encode.c \
       $(FT8)/ft8/ldpc.c $(FT8)/ft8/message.c $(FT8)/ft8/text.c \
       $(FT8)/common/monitor.c $(FT8)/fft/kiss_fft.c $(FT8)/fft/kiss_fftr.c \
@@ -40,6 +42,13 @@ SRC = $(wildcard app/*.c hal/*.c drivers/*.c decoders/*.c ui/*.c) dsp/rx_chain.c
       $(TUSB)/tusb.c $(TUSB)/common/tusb_fifo.c $(TUSB)/device/usbd.c $(TUSB)/class/cdc/cdc_device.c \
       $(TUSB)/portable/synopsys/dwc2/dcd_dwc2.c $(TUSB)/portable/synopsys/dwc2/dwc2_common.c
 ASM = $(TP)/cmsis_device_h7/Source/Templates/gcc/startup_stm32h743xx.s
+# HN=1 builds the neural noise reduction (NR Model NEURAL: the Cooee NR voice network and the HamNoise
+# CW model, int8; about 185 KB of flash). HN=0 leaves it out: the model then stays unavailable.
+HN     ?= 1
+DEFS   += -DCOOEE_HN=$(HN) -DCOOEE_CNR=$(HN)
+ifeq ($(HN),0)
+SRC := $(filter-out dsp/ap_hamnoise_net.c dsp/ap_cnr.c,$(SRC))
+endif
 OBJ = $(addprefix $(BUILD)/,$(SRC:.c=.o)) $(addprefix $(BUILD)/,$(ASM:.s=.o))
 
 all: $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).hex

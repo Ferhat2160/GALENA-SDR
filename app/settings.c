@@ -118,7 +118,7 @@ void settings_sanitize(settings_t *s)
     s->qth[sizeof s->qth - 1] = 0;
     CLAMP(s->tz_h, -12, 14);
     s->rds_rbds &= 1;
-    CLAMP(s->nr_model, 0, 6);
+    CLAMP(s->nr_model, 0, 7);                          /* 0..6 spectral models, 7 NEURAL (AP_NRM_*) */
     CLAMP(s->theme, 0, 5);
     for (unsigned i = 0; i < SET_NMEM; ++i) {
         mem_cell_t *c = &s->mem[i];
