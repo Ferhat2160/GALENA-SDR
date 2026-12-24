@@ -384,7 +384,9 @@ int main(void)
     tapxy(200, 290);
     tapxy(360, 290); ppm("mode");
     tapxy(8 + 4 * 94 + 40, 70 + 22 + 25); CHECK(S.mode == DM_WFM, "MODE: WFM tile");
-    tapxy(8 + 2 * 94 + 40, 70 + 22 + 56 + 25); CHECK(S.decoder == DEC_FT4, "Decoder cycles FT8 -> FT4");
+    tapxy(8 + 2 * 94 + 40, 70 + 22 + 56 + 25); ui_draw(); ppm("decoders");        /* the Decoder tile opens the picker */
+    CHECK(S.decoder != DEC_FT4, "Decoder tile does not cycle any more");
+    tapxy(4 + 4 * 79 + 38, 70 + 26 + 21); CHECK(S.decoder == DEC_FT4, "decoder picker: FT4 tile"); ui_draw();
     {   /* AM tile: first tap selects AM (broadcast preset), taps in AM swap the presets */
         const int ax = 8 + 2 * 94 + 40, ay = 70 + 22 + 25;
         tapxy(ax, ay); CHECK(S.mode == DM_AM && S.am_bc == 1 && S.bw_hi[DM_AM] == AM_BC_HI, "AM tile: AM BC (0..6000)");
@@ -665,6 +667,26 @@ int main(void)
         tapxy(240, 70 + 88); ui_draw(); ppm("world_zmax");
         for (int i = 0; i < 6; ++i) tapxy(444 + 10, 70 + 2 + 1 * 32 + 10);
         ui_draw();
+        {   /* WORLD MAP gestures: a finger drags the map as it moves, two fingers pinch to zoom, none of it taps */
+            for (int i = 0; i < 3; ++i) tapxy(444 + 10, 70 + 2 + 0 * 32 + 10);          /* zoom step 3 (x3) */
+            float la0, lo0, la1, lo1; const int z0 = ui_world_view(&la0, &lo0);
+            ui_touch(300, 70 + 80, true);
+            ui_touch(280, 70 + 80, true); ui_touch(260, 70 + 80, true);               /* 40 px to the left */
+            float la_mid, lo_mid; ui_world_view(&la_mid, &lo_mid);
+            CHECK(fabsf(lo_mid - lo0 - 40.0f / (WM_W / 360.0f * 3.0f)) < 1.0f, "map follows the finger while it moves (lon %.1f -> %.1f)", lo0, lo_mid);
+            ui_touch(260, 70 + 80, false);
+            ui_world_view(&la1, &lo1);
+            CHECK(fabsf(lo1 - lo_mid) < 0.01f && ui_world_view(NULL, NULL) == z0, "lifting the finger leaves the map where it is (no tap)");
+            ui_touch_second(true, 300, 70 + 80); ui_touch(240, 70 + 80, true);          /* two fingers 60 px apart */
+            ui_touch_second(true, 300, 70 + 80); ui_touch(240, 70 + 80, true);
+            ui_touch_second(true, 340, 70 + 80); ui_touch(220, 70 + 80, true);          /* 120 px apart: x2 */
+            CHECK(ui_world_view(NULL, NULL) > z0, "pinch out zooms in (step %d -> %d)", z0, ui_world_view(NULL, NULL));
+            ui_touch_second(true, 300, 70 + 80); ui_touch(260, 70 + 80, true);          /* back to 40 px */
+            ui_touch_second(false, 0, 0); ui_touch(260, 70 + 80, false);
+            ui_draw();
+            for (int i = 0; i < 6; ++i) tapxy(444 + 10, 70 + 2 + 1 * 32 + 10);           /* zoom out again */
+            ui_draw();
+        }
         /* pick the first station by tapping on its dot */
         { float la, lo; wm_loc("QF22", &la, &lo); wm_view_t v = { 15, -30, 0 }; wm_clamp(&v); int sx, sy;
           CHECK(wm_to_xy(&v, la, lo, &sx, &sy), "station on the map (%d,%d)", sx, sy); }
@@ -684,6 +706,43 @@ int main(void)
         tapxy(440, 70 + 24 + 17); ppm("world_back");
         S.decoder = DEC_OFF;
         if (ui_in_menu()) { tapxy(360, 290); if (ui_in_menu()) tapxy(360, 290); }
+    }
+    {   /* FT8 calls window: the decode area opens the last 50 calls; a row opens its details */
+        for (int g = 0; g < 4 && ui_in_menu(); ++g) tapxy(360, 290);
+        S.decoder = DEC_FT8; S.qth[0] = 0; strcpy(S.qth, "FJ26fi"); ui_clear_decodes(); ui_full_redraw();
+        ui_decode_line("Clock not set: no decodes until it is right");
+        for (int i = 0; i < 60; ++i) {
+            char l[64];
+            snprintf(l, sizeof l, "21%02d00 %3d +0.1 %4d ~ %s", i % 60, -20 + i % 25, 500 + i * 20, i % 3 == 0 ? "CQ DX EA8XX IL18" : i % 3 == 1 ? "K1ABC JA1XYZ -07" : "PY2ZZ HK3AA FJ35");
+            ui_decode_line(l);
+        }
+        ui_draw();
+        tapxy(100, 252);
+        CHECK(ui_in_menu(), "FT8: tapping the decode area opens the calls window");
+        ui_draw(); ppm("ft_list");
+        tapxy(300, 70 + 24 + 9);                                      /* first row = newest */
+        ui_draw(); ppm("ft_detail");
+        tapxy(150, 70 + 194 - 14);                                    /* MAP */
+        CHECK(ui_world_count() > 0, "FT8: MAP opens the world map");
+        ui_draw();
+        S.decoder = DEC_OFF;
+        for (int g = 0; g < 4 && ui_in_menu(); ++g) tapxy(360, 290);
+    }
+    {   /* RTTY tuning view: audio scope with a guide line on mark and on space; touching it must not tune */
+        for (int g = 0; g < 4 && ui_in_menu(); ++g) tapxy(360, 290);
+        S.decoder = DEC_RTTY; S.rtty_shift_i = 1; S.rtty_rev = 0; S.mode = DM_LSB; ui_clear_decodes(); ui_full_redraw();
+        for (int r = 0; r < 60; ++r) {                                  /* two tones at 2125 and 2295 Hz in a 510 Hz window */
+            float col[480];
+            for (int c = 0; c < 480; ++c) { const float d1 = (c - 160) / 3.0f, d2 = (c - 320) / 3.0f; col[c] = -65.0f + 40.0f * expf(-d1 * d1) + 35.0f * expf(-d2 * d2) + (float)(rand() % 40) / 10.0f; }
+            spec_push(&SP, col);
+        }
+        ui_spectrum_updated(); ui_draw(); ppm("rtty_view");
+        const uint32_t f0 = S.freq_hz;
+        tapxy(300, 100); tapxy(100, 150);
+        CHECK(S.freq_hz == f0, "RTTY scope: touching it does not tune");
+        S.rtty_rev = 1; ui_spectrum_updated(); ui_draw(); ppm("rtty_view_rev");
+        S.rtty_shift_i = 4; S.rtty_rev = 0; ui_spectrum_updated(); ui_draw();
+        S.decoder = DEC_OFF; ui_full_redraw();
     }
     {   /* partial redraws must leave exactly what a full redraw draws, and cost far less than one */
         for (int g = 0; g < 4 && ui_in_menu(); ++g) tapxy(360, 290);          /* back to the main screen */

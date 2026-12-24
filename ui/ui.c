@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "world_map.h"
+#include "flags.h"
+#include "rtty_view.h"
 #include "band_plan.h"
 #include "propagation.h"
 
@@ -105,7 +107,7 @@ static const char *const MODE_NAMES[DM_COUNT] = { "AM", "LSB", "USB", "NFM", "WF
 const char *ui_mode_name(int dm) { return dm >= 0 && dm < DM_COUNT ? MODE_NAMES[dm] : "?"; }
 
 /* ---------------------------------------------------------------- state */
-typedef enum { V_MAIN = 0, V_HARD, V_AUDIO, V_VISUAL, V_MODE, V_BAND, V_CLOCK, V_KEYPAD, V_SSTV, V_RDS, V_WORLD, V_QTH, V_LOG, V_SAT, V_NOISE, V_TOOLS,
+typedef enum { V_MAIN = 0, V_HARD, V_AUDIO, V_VISUAL, V_MODE, V_BAND, V_CLOCK, V_KEYPAD, V_SSTV, V_RDS, V_WORLD, V_QTH, V_LOG, V_SAT, V_NOISE, V_TOOLS, V_FT, V_DEC,
                V_E_LISTEN, V_E_TUNE, V_E_SOUND, V_E_SCREEN, V_E_MORE } view_t;     /* the last five: EASY mode's pages */
 
 static settings_t  *S;
@@ -142,6 +144,8 @@ static bool     s_long_done;
 /* draw cache: last text drawn per element */
 enum { E_SQL, E_NB, E_NR, E_AGC, E_ANT, E_PRE, E_MODE, E_AGCL, E_VOL, E_FLT, E_BAT,
        E_SMETER, E_SNR, E_FREQ, E_ICON, E_DOT, E_INFO, E_CLOCK, E_BTNS,
+       E_DEC,                                                    /* decoder picker */
+       E_FT,                                                     /* FT8/FT4 calls window */
        E_SAT,                                                    /* satellites window (hash of its rows) */
        E_WORLD,                                                  /* WORLD MAP window (one key for the whole picture) */
        E_RDS_PS, E_RDS_FLAGS, E_RDS_INFO, E_RDS_RT, E_RDS_AF, E_RDS_CT, E_RDS_Q,    /* RDS window */
@@ -884,6 +888,44 @@ static void draw_scale(int y)
     }
 }
 
+/* ---- RTTY tuning view: the panorama is an audio scope (about 500 Hz wide) with a guide line on mark and on space.
+ * Tune with the knob until the two peaks sit on the two lines; the shift setting decides how far apart the lines are. ---- */
+static bool rtty_layout(void) { return S->decoder == DEC_RTTY; }
+#define RT_MARK  RGB(255, 110, 40)
+#define RT_SPACE RGB(70, 210, 255)
+static float rt_shift(void) { static const float SH[] = { 85, 170, 425, 450, 850 }; return SH[S->rtty_shift_i < 5 ? S->rtty_shift_i : 1]; }
+static bool  rt_rev(void)   { return ((S->mode == DM_USB) ^ (S->rtty_rev != 0)) != 0; }      /* as the decoder: USB inverts mark and space */
+
+static void draw_rtty_scale(int y)
+{
+    const float span = rtty_view_span(rt_shift()), lo = RTTY_CENTRE_HZ - span / 2, hpc = span / 480.0f;
+    gfx_fill(0, y, 480, SCALE_H, TH->scale_bg);
+    const int step = span <= 700 ? 100 : span <= 1500 ? 200 : 500;
+    for (int f = ((int)lo / step + 1) * step; f < lo + span; f += step) {
+        const int x = (int)(((float)f - lo) / hpc);
+        char b[8]; snprintf(b, sizeof b, "%d", f);
+        gfx_fill(x, y, 1, 4, YELLOW);
+        const int w = tiny_w(b);
+        if (x - w / 2 >= 0 && x + w / 2 < 480) gfx_text(x - w / 2, y + 1, &font_tiny, b, YELLOW, TH->scale_bg);
+    }
+    gfx_text(2, y + SCALE_H - font_tiny.h, &font_tiny, "Hz", DIM, TH->scale_bg);
+}
+
+static void draw_rtty_lines(int ys, int hs, int yw, int hw)
+{
+    const float span = rtty_view_span(rt_shift()), lo = RTTY_CENTRE_HZ - span / 2, hpc = span / 480.0f;
+    for (int k = 0; k < 2; ++k) {
+        const float f = RTTY_CENTRE_HZ + (k ? 0.5f : -0.5f) * rt_shift();
+        const bool is_mark = (k == 0) != rt_rev();                 /* the lower tone is the mark unless reversed */
+        const gfx_color_t c = is_mark ? RT_MARK : RT_SPACE;
+        const int x = (int)((f - lo) / hpc + 0.5f);
+        if (x < 1 || x > 478) continue;
+        for (int r = 0; r < hs; r += 4) gfx_fill(x, ys + r, 1, r + 2 <= hs ? 2 : hs - r, c);          /* dashed: the signal stays visible under it */
+        for (int r = 0; r < hw; r += 4) gfx_fill(x, yw + r, 1, r + 2 <= hw ? 2 : hw - r, c);
+        gfx_text(k ? x - 2 - font_tiny.w : x + 3, ys + 1, &font_tiny, is_mark ? "M" : "S", c, SP->c_bg);
+    }
+}
+
 static void draw_decodes(int y)
 {
     for (int i = 0; i < DEC_LINES; ++i)
@@ -951,6 +993,14 @@ static void draw_main_content(bool all)
         if (all) gfx_fill(0, CONT_Y + INFO_H, 480, CONT_H - INFO_H, BG);
         draw_sstv_main(all);
         s_spec_dirty = false; s_dec_dirty = false;
+        return;
+    }
+    if (rtty_layout()) {                              /* RTTY: audio scope with the mark / space guide lines */
+        static int s_rt_key = -1;
+        const int key = S->rtty_shift_i * 4 + (S->rtty_rev ? 2 : 0) + (S->mode == DM_USB ? 1 : 0);
+        if (all || key != s_rt_key) { s_rt_key = key; draw_rtty_scale(ysc); }
+        if (s_spec_dirty) { spec_draw_at(SP, 0, ys, hs, yw, hw); draw_rtty_lines(ys, hs, yw, hw); s_spec_dirty = false; }
+        if (dec && s_dec_dirty) { draw_decodes(yd); s_dec_dirty = false; }
         return;
     }
     /* the dial moved (or the zoom changed) since the scale was drawn: its labels are stale */
@@ -1159,7 +1209,7 @@ static void draw_buttons(void)
     if (!changed(E_BTNS, b)) return;
     for (int i = 0; i < 6; ++i) {
         bool on = S->easy_mode ? (i < 5 && s_view == (view_t)(V_E_LISTEN + i)) : (i == 0 && (s_view == V_HARD || s_view == V_CLOCK)) || (i == 1 && s_view == V_AUDIO) ||
-                  (i == 2 && s_view == V_VISUAL) || (i == 3 && s_view == V_NOISE) || (i == 4 && (s_view == V_MODE || s_view == V_TOOLS || s_view == V_RDS || s_view == V_WORLD || s_view == V_QTH || s_view == V_LOG || s_view == V_SAT)) || (i == 5 && s_view == V_BAND);
+                  (i == 2 && s_view == V_VISUAL) || (i == 3 && s_view == V_NOISE) || (i == 4 && (s_view == V_MODE || s_view == V_TOOLS || s_view == V_RDS || s_view == V_WORLD || s_view == V_QTH || s_view == V_LOG || s_view == V_SAT || s_view == V_FT || s_view == V_DEC)) || (i == 5 && s_view == V_BAND);
         const int bx = i * BTN_W + 2, bw = BTN_W - 4, by = BTN_Y + 3, bh = BTN_H - 6;      /* a rounded pad inside the touch cell */
         const gfx_color_t fc = on ? BTN_ON : BTN_BG;
         gfx_fill(i * BTN_W, BTN_Y, BTN_W, BTN_H, BG);
@@ -1394,6 +1444,15 @@ static void wm_note_line(const char *line)
 }
 
 int ui_world_count(void) { return s_wst_n; }
+int ui_world_view(float *clat, float *clon) { if (clat) *clat = s_wv.clat; if (clon) *clon = s_wv.clon; return s_wv.zi; }
+
+/* WORLD MAP gestures: one finger drags the map (it follows the finger as it moves), two fingers pinch to zoom,
+ * keeping the point between them where it is. A gesture is never a tap. */
+static bool s_two, s_w_on, s_pinch;
+static int  s_x2, s_y2;
+static float s_pd0, s_pz0, s_p_lat, s_p_lon;
+static wm_view_t s_w_c0;
+void ui_touch_second(bool two, int x2, int y2) { s_two = two; s_x2 = x2; s_y2 = y2; }
 
 static void wm_dot(int x, int y, int r, gfx_color_t c)
 {
@@ -1406,6 +1465,28 @@ static void wm_dot(int x, int y, int r, gfx_color_t c)
 #define WM_BW 34
 #define WM_BH 28
 #define WM_BDY 32
+
+static gfx_color_t flag_rgb(unsigned c) { return RGB(((c >> 8) & 15) * 17, ((c >> 4) & 15) * 17, (c & 15) * 17); }
+
+/* a 16x10 flag at screen x,y (window pixels, CONT_Y added by the caller) */
+static void flag_draw(int x, int y, const flag_t *f)
+{
+    const gfx_color_t c0 = flag_rgb(f->c[0]), c1 = flag_rgb(f->c[1]), c2 = flag_rgb(f->c[2]);
+    gfx_fill(x - 1, y - 1, FLAG_W + 2, FLAG_H + 2, RGB(0, 0, 0));
+    switch (f->kind) {
+    case 1:  gfx_fill(x, y, 6, FLAG_H, c0); gfx_fill(x + 6, y, 4, FLAG_H, c1); gfx_fill(x + 10, y, 6, FLAG_H, c2); break;
+    case 2:  for (int i = 0; i < FLAG_H; ++i) gfx_fill(x, y + i, FLAG_W, 1, (i & 1) ? c1 : c2);
+             gfx_fill(x, y, 7, 6, c0); for (int i = 0; i < 3; ++i) for (int j = 0; j < 2; ++j) gfx_fill(x + 1 + i * 2, y + 1 + j * 2, 1, 1, c1); break;
+    case 3:  gfx_fill(x, y, FLAG_W, FLAG_H, c0); gfx_fill(x + 5, y + 2, 6, 6, c1); gfx_fill(x + 4, y + 3, 8, 4, c1); break;
+    case 4:  gfx_fill(x, y, FLAG_W, FLAG_H, c0); gfx_fill(x + 4, y, 3, FLAG_H, c1); gfx_fill(x, y + 3, FLAG_W, 3, c1); break;
+    case 5:  gfx_fill(x, y, FLAG_W, FLAG_H, c0); gfx_fill(x + 6, y, 4, FLAG_H, c1); gfx_fill(x, y + 3, FLAG_W, 4, c1);
+             gfx_fill(x + 7, y, 2, FLAG_H, c2); gfx_fill(x, y + 4, FLAG_W, 2, c2); break;
+    case 6:  gfx_fill(x, y, FLAG_W, FLAG_H, c0); gfx_fill(x, y, 8, 5, c0); gfx_fill(x + 3, y, 2, 5, c1); gfx_fill(x, y + 2, 8, 1, c1);
+             gfx_fill(x + 11, y + 6, 2, 2, c1); gfx_fill(x + 12, y + 2, 1, 1, c1); gfx_fill(x + 14, y + 4, 1, 1, c1); break;
+    case 7:  gfx_fill(x, y, FLAG_W, 5, c0); gfx_fill(x, y + 5, FLAG_W, 3, c1); gfx_fill(x, y + 8, FLAG_W, 2, c2); break;
+    default: gfx_fill(x, y, FLAG_W, 4, c0); gfx_fill(x, y + 4, FLAG_W, 3, c1); gfx_fill(x, y + 7, FLAG_W, 3, c2); break;
+    }
+}
 
 static bool wm_home(float *la, float *lo) { return S->qth[0] && wm_loc(S->qth, la, lo); }
 static int  wm_cur(void) { return s_wst_sel >= 0 && s_wst_sel < s_wst_n ? s_wst_sel : s_wst_n - 1; }   /* shown station */
@@ -1463,6 +1544,19 @@ static void draw_world(void)
             px = x; py = y;
         }
     }
+    if (home) {                                          /* the other recent stations: dim paths under the bright one */
+        const int first = s_wst_n > 16 ? s_wst_n - 16 : 0;
+        for (int i = first; i < s_wst_n; ++i) {
+            if (i == cur) continue;
+            int qx = -1000, qy = 0;
+            for (int k = 0; k <= 48; ++k) {
+                float la, lo; wm_gc_point(hla, hlo, s_wst[i].lat, s_wst[i].lon, k / 48.0f, &la, &lo);
+                if (!wm_to_xy(&s_wv, la, lo, &x, &y)) { qx = -1000; continue; }
+                if (qx > -1000 && abs(x - qx) < 100 && abs(y - qy) < 100 && (k & 1)) gfx_fill(x, CONT_Y + y, 1, 1, RGB(90, 105, 130));
+                qx = x; qy = y;
+            }
+        }
+    }
     for (int i = 0; i < s_wst_n; ++i) {
         if (!wm_to_xy(&s_wv, s_wst[i].lat, s_wst[i].lon, &x, &y)) continue;
         static const uint8_t KC[5][3] = { {90, 235, 255}, {255, 170, 40}, {90, 150, 255}, {255, 90, 255}, {255, 90, 255} };   /* FT, APRS, AIS, sonde, Horus */
@@ -1471,6 +1565,11 @@ static void draw_world(void)
     }
     if (home && wm_to_xy(&s_wv, hla, hlo, &x, &y)) {     /* home: white diamond with a red heart */
         wm_dot(x, y, 4, RGB(255, 255, 255)); wm_dot(x, y, 2, RGB(220, 20, 20));
+    }
+
+    if (cur >= 0 && s_wst[cur].kind == 0) {              /* country flag of the shown station */
+        const flag_t *fl = flag_for_call(s_wst[cur].call);
+        if (fl) flag_draw(5, CONT_Y + 5, fl);
     }
 
     /* buttons on the right */
@@ -1591,6 +1690,191 @@ static ui_action_t tap_sat(int x, int y)
     ui_action_t a = { UIA_NONE, 0 };
     const int i = (y - SAT_Y0) / LG_DY;
     if (y >= SAT_Y0 && i < UI_NSAT && ST->sats && ST->sats[i].valid) { a.kind = UIA_SAT_TRACK; a.arg = i; }
+    return a;
+}
+
+/* ---- decoder picker: opened by the MODE menu's Decoder tile ---- */
+#define DM_COLS 6
+#define DM_TW   76
+#define DM_TH   42
+static void dm_rect(int i, int *x, int *y) { *x = 4 + (i % DM_COLS) * 79; *y = CONT_Y + 26 + (i / DM_COLS) * 48; }
+
+static void draw_dec_menu(void)
+{
+    char key[8]; snprintf(key, sizeof key, "%d", S->decoder);
+    if (!changed(E_DEC, key)) return;
+    title("DECODERS");
+    for (int i = 0; i < DEC_COUNT; ++i) {
+        int x, y; dm_rect(i, &x, &y);
+        const bool cur = i == S->decoder;
+        rbox(x, y, DM_TW, DM_TH, cur ? BTN_ON : TILE_BG, cur ? GREEN : GRID, RB_BEVEL | (cur ? RB_THICK : 0));
+        const gfx_font_t *f = &font_small;
+        gfx_text(x + (DM_TW - gfx_text_width(f, DECN[i])) / 2, y + (DM_TH - f->h) / 2, f, DECN[i], cur ? GREEN : FG, cur ? BTN_ON : TILE_BG);
+    }
+}
+
+static ui_action_t tap_dec(int x, int y)
+{
+    ui_action_t a = { UIA_NONE, 0 };
+    for (int i = 0; i < DEC_COUNT; ++i) {
+        int tx, ty; dm_rect(i, &tx, &ty);
+        if (x >= tx && x < tx + DM_TW && y >= ty && y < ty + DM_TH) {
+            S->decoder = (uint8_t)i;
+            s_view = V_MODE; s_sel = -1; s_content_dirty = true; s_cache[E_DEC][0] = 0;       /* back to the MODE menu */
+            break;
+        }
+    }
+    return a;
+}
+
+/* ---- FT8/FT4 calls window: the last 50 decodes (newest first); tap one for its details ---- */
+#define FT_MAX  50
+#define FT_ROWS 8
+static char s_ft[FT_MAX][56];
+static int  s_ft_n, s_ft_pg, s_ft_sel = -1, s_ft_seq;     /* s_ft_sel: row counted from the newest, -1 = the list */
+
+static void ft_add(const char *line)
+{
+    if (line[0] < '0' || line[0] > '9' || strlen(line) < 16) return;       /* decodes only, not status lines */
+    if (s_ft_n == FT_MAX) { memmove(s_ft[0], s_ft[1], sizeof s_ft[0] * (FT_MAX - 1)); s_ft_n--; }
+    snprintf(s_ft[s_ft_n++], sizeof s_ft[0], "%s", line);
+    s_ft_seq++;
+}
+
+typedef struct { char t[8]; int snr, hz; float dt; char msg[40]; char sender[11]; char grid[7]; bool cq; } ft_info_t;
+
+static bool ft_is_call(const char *c)
+{
+    const size_t n = strlen(c); bool dig = false, let = false;
+    for (size_t i = 0; i < n; ++i) { if (c[i] >= '0' && c[i] <= '9') dig = true; else if (c[i] >= 'A' && c[i] <= 'Z') let = true; else if (c[i] != '/') return false; }
+    return n >= 3 && n <= 10 && dig && let;
+}
+
+static float ft_atof(const char *s)                      /* "+0.1" / "-0.2": no strtod needed */
+{
+    float sg = 1.0f, v = 0.0f, f = 0.1f;
+    if (*s == '-') { sg = -1.0f; s++; } else if (*s == '+') s++;
+    for (; *s >= '0' && *s <= '9'; ++s) v = v * 10.0f + (float)(*s - '0');
+    if (*s == '.') for (++s; *s >= '0' && *s <= '9'; ++s, f *= 0.1f) v += (float)(*s - '0') * f;
+    return sg * v;
+}
+
+static void ft_parse(const char *line, ft_info_t *o)
+{
+    memset(o, 0, sizeof *o);
+    char b[56]; snprintf(b, sizeof b, "%s", line);
+    char *t[16]; int n = 0;
+    for (char *p = strtok(b, " "); p && n < 16; p = strtok(NULL, " ")) t[n++] = p;
+    if (n < 6) { snprintf(o->msg, sizeof o->msg, "%s", line); return; }
+    snprintf(o->t, sizeof o->t, "%s", t[0]);
+    o->snr = atoi(t[1]); o->dt = ft_atof(t[2]); o->hz = atoi(t[3]);
+    for (int i = 5; i < n; ++i) {
+        if (i > 5) strncat(o->msg, " ", sizeof o->msg - strlen(o->msg) - 1);
+        strncat(o->msg, t[i], sizeof o->msg - strlen(o->msg) - 1);
+    }
+    o->cq = !strcmp(t[5], "CQ");
+    if (o->cq) { for (int i = 6; i < n; ++i) if (ft_is_call(t[i])) { snprintf(o->sender, sizeof o->sender, "%s", t[i]); break; } }
+    else if (n > 6 && ft_is_call(t[6])) snprintf(o->sender, sizeof o->sender, "%s", t[6]);
+    else snprintf(o->sender, sizeof o->sender, "%s", t[5]);
+    for (int i = n - 1; i > 5; --i) if (wm_is_grid(t[i])) { snprintf(o->grid, sizeof o->grid, "%s", t[i]); break; }
+}
+
+static const char *ft_line(int k) { return s_ft[s_ft_n - 1 - k]; }       /* k-th from the newest */
+
+static void ft_hhmmss(char *o, size_t n, const char *t)
+{
+    if (strlen(t) >= 6) snprintf(o, n, "%.2s:%.2s:%.2s", t, t + 2, t + 4); else snprintf(o, n, "%s", t);
+}
+
+static void ft_button(int x, int y, int w, const char *t, bool dim)
+{
+    rbox(x, y, w, 24, BTN_BG, dim ? GRID : TH->edge, RB_BEVEL);
+    gfx_text(x + (w - gfx_text_width(&font_small, t)) / 2, y + 2, &font_small, t, dim ? DIM : FG, BTN_BG);
+}
+#define FT_BY (CONT_Y + CONT_H - 26)
+
+static void draw_ft(void)
+{
+    char key[40]; snprintf(key, sizeof key, "%d.%d.%d.%d.%s", s_ft_n, s_ft_seq, s_ft_pg, s_ft_sel, S->qth);
+    if (!changed(E_FT, key)) return;
+    char b[80];
+    if (s_ft_sel < 0 || s_ft_sel >= s_ft_n) {
+        s_ft_sel = -1;
+        const int pages = s_ft_n ? (s_ft_n + FT_ROWS - 1) / FT_ROWS : 1;
+        if (s_ft_pg >= pages) s_ft_pg = pages - 1;
+        title(S->decoder == DEC_FT4 ? "FT4 CALLS" : "FT8 CALLS");
+        if (!s_ft_n) gfx_text(8, LG_Y0, &font_small, "no decodes yet", DIM, BG);
+        for (int r = 0; r < FT_ROWS; ++r) {
+            const int k = s_ft_pg * FT_ROWS + r;
+            if (k >= s_ft_n) break;
+            ft_info_t f; ft_parse(ft_line(k), &f);
+            const int y = LG_Y0 + r * LG_DY;
+            const flag_t *fl = flag_for_call(f.sender);
+            if (fl) flag_draw(6, y + 3, fl);
+            char hm[12]; ft_hhmmss(hm, sizeof hm, f.t);
+            snprintf(b, sizeof b, "%s %3d %4d %s", hm, f.snr, f.hz, f.msg);
+            gfx_text_field(28, y, &font_small, b, 46, f.cq ? GREEN : FG, BG);
+        }
+        ft_button(8, FT_BY, 56, "UP", s_ft_pg == 0);
+        ft_button(72, FT_BY, 56, "DN", s_ft_pg + 1 >= pages);
+        snprintf(b, sizeof b, "%d/%d  %d calls", s_ft_pg + 1, pages, s_ft_n);
+        gfx_text(144, FT_BY + 2, &font_small, b, DIM, BG);
+        ft_button(380, FT_BY, 92, "CLEAR", false);
+        return;
+    }
+    ft_info_t f; ft_parse(ft_line(s_ft_sel), &f);
+    title("CALL DETAIL");
+    const flag_t *fl = flag_for_call(f.sender);
+    if (fl) flag_draw(8, LG_Y0 + 4, fl);
+    gfx_text(fl ? 32 : 8, LG_Y0, &font_med, f.sender, YELLOW, BG);
+    int y = LG_Y0 + 24;
+    char hm[12]; ft_hhmmss(hm, sizeof hm, f.t);
+    snprintf(b, sizeof b, "Message  %s", f.msg);                         gfx_text_field(8, y, &font_small, b, 52, FG, BG); y += LG_DY;
+    snprintf(b, sizeof b, "Time     %s UTC   SNR %d dB   DT %+.1f s", hm, f.snr, (double)f.dt); gfx_text_field(8, y, &font_small, b, 52, FG, BG); y += LG_DY;
+    snprintf(b, sizeof b, "Audio    %d Hz   %s", f.hz, f.cq ? "CQ call" : "answering / report");   gfx_text_field(8, y, &font_small, b, 52, FG, BG); y += LG_DY;
+    float la = 0, lo = 0, hla = 0, hlo = 0;
+    const bool pos = f.grid[0] && wm_loc(f.grid, &la, &lo);
+    if (pos) snprintf(b, sizeof b, "Locator  %s  (%d.%d, %d.%d)", f.grid, (int)la, abs((int)(la * 10)) % 10, (int)lo, abs((int)(lo * 10)) % 10);
+    else snprintf(b, sizeof b, "Locator  none in this message");
+    gfx_text_field(8, y, &font_small, b, 52, FG, BG); y += LG_DY;
+    if (pos && wm_home(&hla, &hlo)) { float km, brg; wm_look(hla, hlo, la, lo, &km, &brg);
+        snprintf(b, sizeof b, "Distance %ld km   bearing %03d deg", (long)(km + 0.5f), (int)(brg + 0.5f) % 360); }
+    else snprintf(b, sizeof b, "Distance %s", pos ? "set your QTH (World map) to see it" : "-");
+    gfx_text_field(8, y, &font_small, b, 52, FG, BG); y += LG_DY;
+    int heard = 0;
+    for (int k = 0; k < s_ft_n; ++k) { ft_info_t g; ft_parse(ft_line(k), &g); if (!strcmp(g.sender, f.sender)) heard++; }
+    snprintf(b, sizeof b, "Heard    %d time%s in the last %d", heard, heard == 1 ? "" : "s", s_ft_n);
+    gfx_text_field(8, y, &font_small, b, 52, FG, BG);
+    ft_button(8, FT_BY, 92, "BACK", false);
+    ft_button(108, FT_BY, 92, "MAP", !pos);
+}
+
+static ui_action_t tap_ft(int x, int y)
+{
+    ui_action_t a = { UIA_NONE, 0 };
+    if (s_ft_sel >= 0 && s_ft_sel < s_ft_n) {            /* detail */
+        if (y >= FT_BY - 2 && x < 104) { s_ft_sel = -1; s_cache[E_FT][0] = 0; }
+        else if (y >= FT_BY - 2 && x >= 104 && x < 204) {
+            ft_info_t f; ft_parse(ft_line(s_ft_sel), &f);
+            float la, lo;
+            if (f.grid[0] && wm_loc(f.grid, &la, &lo)) {
+                wm_put(UI_WK_FT, f.sender, f.grid, la, lo);
+                s_wst_sel = s_wst_n - 1; s_wst_seq++;
+                go(V_WORLD);
+            }
+        }
+        return a;
+    }
+    const int pages = s_ft_n ? (s_ft_n + FT_ROWS - 1) / FT_ROWS : 1;
+    if (y >= FT_BY - 2) {
+        if (x < 68 && s_ft_pg > 0) s_ft_pg--;
+        else if (x >= 68 && x < 132 && s_ft_pg + 1 < pages) s_ft_pg++;
+        else if (x >= 376) { s_ft_n = 0; s_ft_pg = 0; s_ft_seq++; ui_clear_decodes(); a.kind = UIA_CLEAR_DECODES; }
+        s_cache[E_FT][0] = 0;
+        return a;
+    }
+    const int r = (y - LG_Y0) / LG_DY, k = s_ft_pg * FT_ROWS + r;
+    if (y >= LG_Y0 && r < FT_ROWS && k < s_ft_n) { s_ft_sel = k; s_cache[E_FT][0] = 0; }
     return a;
 }
 
@@ -1954,6 +2238,8 @@ static void draw_content(void)
     if (s_view == V_MAIN) { draw_main_content(s_content_dirty); s_content_dirty = false; return; }
     if (s_view == V_RDS) { const bool all = s_content_dirty; s_content_dirty = false; draw_rds(all); return; }
     if (s_view == V_WORLD) { s_content_dirty = false; draw_world(); return; }
+    if (s_view == V_DEC) { s_content_dirty = false; draw_dec_menu(); return; }
+    if (s_view == V_FT) { s_content_dirty = false; draw_ft(); return; }
     if (s_view == V_SAT) { draw_sat(); return; }          /* 8 text rows, once per ui_draw() */
     if (s_view == V_LOG) { if (s_content_dirty || (ST->log ? ST->log->seq : 0u) != s_log_seen) { s_content_dirty = false; draw_log(); } return; }
     if (s_view == V_QTH) { if (s_content_dirty) { s_content_dirty = false; draw_qth(); } return; }
@@ -2146,7 +2432,7 @@ void ui_decode_line(const char *line)
     if (s_ndec == DEC_LINES) { memmove(s_dec[0], s_dec[1], sizeof s_dec[0] * (DEC_LINES - 1)); s_ndec--; }
     snprintf(s_dec[s_ndec++], sizeof s_dec[0], "%s", line);
     s_dec_dirty = true;
-    if (S && (S->decoder == DEC_FT8 || S->decoder == DEC_FT4)) wm_note_line(line);
+    if (S && (S->decoder == DEC_FT8 || S->decoder == DEC_FT4)) { wm_note_line(line); ft_add(line); }
 }
 void ui_decode_text(const char *t)
 {
@@ -2182,7 +2468,8 @@ static void go(view_t v)
         s_clock[3] = (int)d; s_clock[4] = (int)mo; s_clock[5] = y < 2024 ? 2024 : y > 2099 ? 2099 : y;
         s_sel = 4;                                       /* the knob edits the time zone right away */
     }
-    s_cache[E_WORLD][0] = 0; s_cache[E_SAT][0] = 0;
+    s_cache[E_WORLD][0] = 0; s_cache[E_SAT][0] = 0; s_cache[E_FT][0] = 0; s_cache[E_DEC][0] = 0;
+    if (s_view == V_FT) { s_ft_pg = 0; s_ft_sel = -1; }
     if (s_view == V_QTH) s_qlen = 0, memset(s_qbuf, 0, sizeof s_qbuf);
     if (s_view == V_BAND) s_band_page = 0;
     if (s_view == V_KEYPAD) s_keys[0] = 0;
@@ -2230,7 +2517,7 @@ static ui_action_t tap_menu(int x, int y)
     case T_INT:
         if (S->easy_mode) { int32_t v = tget(ti) + ti->step; tset(ti, v > ti->mx ? ti->mn : v); }
         break;
-    case T_DECODER: S->decoder = (uint8_t)((S->decoder + 1) % DEC_COUNT); break;
+    case T_DECODER: s_sel = old; go(V_DEC); return a;                 /* the decoder picker: one tile per decoder */
     case T_MODESEL: {
         const uint8_t om = S->mode;
         if (ti->act == DM_AM && S->mode == DM_AM) settings_am_toggle(S);   /* AM <-> AM BC */
@@ -2389,7 +2676,11 @@ static ui_action_t tap(int x, int y)
         }
         int hs, hw, ys, ysc, yw, yd;
         int dec = spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd);
-        if (dec && y >= yd) { a.kind = UIA_CLEAR_DECODES; ui_clear_decodes(); }
+        if (dec && y >= yd) {
+            if (S->decoder == DEC_FT8 || S->decoder == DEC_FT4) go(V_FT);      /* the calls window: last 50, details */
+            else { a.kind = UIA_CLEAR_DECODES; ui_clear_decodes(); }
+        }
+        else if (rtty_layout()) { }                                      /* RTTY scope: audio, not RF: nothing to tune by touch */
         else if (y >= ys && y < ysc) tune_to_column(x);                  /* spectrum trace: tune to the tapped signal */
         else if (y >= yw && y < yd) { S->zoom = S->zoom == 4 ? 1 : (uint8_t)(S->zoom * 2); s_content_dirty = true; }   /* waterfall: zoom */
         return a; }
@@ -2403,6 +2694,8 @@ static ui_action_t tap(int x, int y)
     case V_QTH: return tap_qth(x, y);
     case V_LOG: return tap_log(x, y);
     case V_SAT: return tap_sat(x, y);
+    case V_FT: return tap_ft(x, y);
+    case V_DEC: return tap_dec(x, y);
     case V_RDS:                                          /* the PTY line switches RDS / RBDS programme-type names */
         if (y >= RDS_PTY_Y - 4 && y < RDS_PTY_Y + 22 && x >= 100 && x < 370) { S->rds_rbds ^= 1; s_cache[E_RDS_INFO][0] = 0; }
         else if (y >= 232 && y < 258 && x < 286 && ST->rds.ct_valid) { a.kind = UIA_SYNC_RDS; a.arg = 0; }   /* the CT line */
@@ -2424,9 +2717,46 @@ static ui_action_t long_press(int x, int y)
     if (s_view == V_MAIN && y >= CONT_Y && y < BTN_Y && ST->hz_per_col > 0 && !sstv_layout()) {  /* tune to the tapped signal */
         int hs, hw, ys, ysc, yw, yd;
         spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd);
-        if (y >= ys && y < yd) tune_to_column(x);          /* long press: tune from the waterfall too */
+        if (y >= ys && y < yd && !rtty_layout()) tune_to_column(x);          /* long press: tune from the waterfall too */
     }
     return a;
+}
+
+static void world_gesture(int x, int y)
+{
+    if (s_two) {
+        const float fx = (float)(s_x2 - x), fy = (float)(s_y2 - y);
+        const float d = sqrtf(fx * fx + fy * fy);
+        const int mx = (x + s_x2) / 2, my = (y + s_y2) / 2 - CONT_Y;
+        if (!s_pinch) {
+            s_pinch = true; s_drag = true; s_long_done = true;
+            s_pd0 = d > 1.0f ? d : 1.0f; s_pz0 = WM_ZOOMS[s_wv.zi];
+            wm_from_xy(&s_wv, mx, my, &s_p_lat, &s_p_lon);
+        } else {
+            const float want = s_pz0 * d / s_pd0;
+            int zi = 0; float best = 1e9f;
+            for (int k = 0; k < WM_NZOOM; ++k) { const float e = fabsf(logf(WM_ZOOMS[k] / want)); if (e < best) { best = e; zi = k; } }
+            if (zi != s_wv.zi) {
+                s_wv.zi = zi;
+                const float sc = wm_scale(&s_wv);                 /* the point under the fingers stays under them */
+                s_wv.clon = wm_wrap180(s_p_lon - (mx + 0.5f - WM_W / 2) / sc);
+                s_wv.clat = s_p_lat - (WM_H / 2 - my - 0.5f) / sc;
+                wm_clamp(&s_wv);
+            }
+        }
+        return;
+    }
+    if (s_pinch) {                                              /* one finger left: keep panning from where it is */
+        s_pinch = false; s_dx = x; s_dy = y; s_w_c0 = s_wv;
+        return;
+    }
+    const int dx = x - s_dx, dy = y - s_dy;
+    if (!s_drag && abs(dx) < 6 && abs(dy) < 6) return;
+    s_drag = true; s_long_done = true;
+    const float sc = wm_scale(&s_wv);
+    s_wv.clon = wm_wrap180(s_w_c0.clon - dx / sc);
+    s_wv.clat = s_w_c0.clat + dy / sc;
+    wm_clamp(&s_wv);
 }
 
 ui_action_t ui_touch(int x, int y, bool down)
@@ -2436,7 +2766,11 @@ ui_action_t ui_touch(int x, int y, bool down)
         s_down = true; s_dx = x; s_dy = y; s_down_ms = ST->now_ms; s_long_done = false;
         int hs, hw, ys, ysc, yw, yd; spec_heights(&hs, &hw, &ys, &ysc, &yw, &yd);
         s_drag = false; s_drag_f0 = S->freq_hz;
-        s_drag_ok = s_su < 0 && s_view == V_MAIN && ST->hz_per_col > 0 && y >= ysc - 8 && y < ysc + SCALE_H + 8;   /* the scale bar and a finger's width around it */
+        s_pinch = false; s_w_c0 = s_wv;
+        s_w_on = s_su < 0 && s_view == V_WORLD && x < WM_BX && y >= CONT_Y && y < CONT_Y + WM_H;   /* a gesture on the map itself */
+        s_drag_ok = s_su < 0 && s_view == V_MAIN && !rtty_layout() && ST->hz_per_col > 0 && y >= ysc - 8 && y < ysc + SCALE_H + 8;   /* the scale bar and a finger's width around it */
+    } else if (down && s_down && s_w_on) {
+        world_gesture(x, y);
     } else if (down && s_down && s_drag_ok) {            /* drag the scale: the spectrum follows the finger */
         const int dx = x - s_dx;
         if (!s_drag && abs(dx) >= 8) { s_drag = true; s_long_done = true; }
@@ -2455,7 +2789,7 @@ ui_action_t ui_touch(int x, int y, bool down)
     } else if (!down && s_down) {
         s_down = false;
         if (!s_long_done && !s_drag) a = tap(s_dx, s_dy);
-        s_drag = s_drag_ok = false;
+        s_drag = s_drag_ok = s_w_on = s_pinch = false;
     }
     return a;
 }
@@ -2496,9 +2830,6 @@ ui_action_t ui_encoders(int dt, int dv)
                 draw_tile(s_view, s_sel);
                 if (ti->kind == T_INT && ti->off == F(fft_min))          /* AUTO on/off dims or lights the FFT max tile */
                     for (int j = 0; j < n; ++j) if (t[j].kind == T_INT && t[j].off == F(fft_max)) draw_tile(s_view, j);
-            } else if (t && s_sel < n && t[s_sel].kind == T_DECODER) {
-                S->decoder = (uint8_t)((S->decoder + DEC_COUNT + (dv > 0 ? 1 : -1)) % DEC_COUNT);
-                draw_tile(s_view, s_sel);
             }
         }
     }

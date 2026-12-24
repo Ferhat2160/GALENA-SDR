@@ -40,6 +40,16 @@ bool ft6x36_poll(touch_t *t)
     s_x = filt(s_x, sx);
     s_y = filt(s_y, sy);
     t->x = s_x; t->y = s_y;
+    t->two = false;
+    if (t->points == 2) {                                  /* second finger: registers 0x09..0x0C, mapped like the first */
+        uint8_t x2h, x2l, y2h, y2l;
+        if (touch_i2c_read(0x0B, &y2h) && touch_i2c_read(0x0C, &y2l) && touch_i2c_read(0x09, &x2h) && touch_i2c_read(0x0A, &x2l)) {
+            int sx2 = ((y2h & 0x0f) << 8) | y2l; if (sx2 > 480) sx2 = 480;
+            int px2 = ((x2h & 0x0f) << 8) | x2l; if (px2 > 320) px2 = 320;
+            t->x2 = (uint16_t)sx2; t->y2 = (uint16_t)(320 - px2);
+            t->two = t->x2 >= 1 && t->x2 <= 478 && t->y2 >= 1 && t->y2 <= 318;
+        }
+    }
     t->down = (s_x >= 1 && s_x <= 478 && s_y >= 1 && s_y <= 318);
     return t->down;
 }

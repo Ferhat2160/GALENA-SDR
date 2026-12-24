@@ -96,6 +96,7 @@ typedef enum { UIB_NONE = 0, UIB_SHORT, UIB_LONG } ui_btn_t;
 
 void ui_init(settings_t *s, ui_status_t *st, spec_t *spec);
 /* events; each may return an action for the application */
+void         ui_touch_second(bool two, int x2, int y2);     /* call before ui_touch: a second finger is down (pinch zoom) */
 ui_action_t ui_touch(int x, int y, bool down);         /* call every poll (down/up), long press inside */
 ui_action_t ui_encoders(int tune_detents, int vol_detents);
 ui_action_t ui_knob_button(int knob, ui_btn_t ev);      /* knob 1 = tuning, 2 = volume, 3 = both (long = reset) */
@@ -114,6 +115,7 @@ enum { UI_WK_FT = 0, UI_WK_APRS, UI_WK_AIS, UI_WK_SONDE, UI_WK_HORUS };
 void ui_world_add(int kind, const char *name, double lat, double lon);
 bool ui_sat_open(void);                                 /* the satellites window is showing (main.c computes passes only then) */
 int  ui_scale_y(void);                                  /* top row of the frequency scale bar (tests) */
+int  ui_world_view(float *clat, float *clon);              /* WORLD MAP centre (tests); returns the zoom step
 int  ui_world_count(void);                              /* objects on the map (tests) */
 void ui_decode_text(const char *text);                  /* CW/RTTY: append to the last line, wrap, \n = new line */
 void ui_clear_decodes(void);

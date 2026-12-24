@@ -144,7 +144,7 @@ Imágenes generadas con el simulador de pantalla del repositorio (`host/test_ui`
 | Tocar el espectro | Sintoniza la señal tocada |
 | Arrastrar sobre la escala de frecuencia | Sintoniza arrastrando |
 | Tocar la cascada | Cambia el zoom (x1, x2, x4) |
-| Tocar el texto decodificado | Lo borra |
+| Tocar el texto decodificado | En FT8/FT4 abre la lista de los últimos 50 llamados; en los demás lo borra |
 | Botones inferiores | HARD, AUDIO, VISUAL, NOISE, MODE y BAND |
 
 Hay dos codificadores rotativos: uno para sintonizar y otro para el volumen. En un menú, el codificador de volumen edita el valor del ajuste seleccionado. El sentido de giro de cada uno se puede invertir en HARD (*EN1 reverse* y *EN2 reverse*). Para codificadores desgastados o de poca calidad existe el ajuste *Enc filter* (TOOLS): recupera los pasos que se pierden cuando A y B cambian a la vez, y descarta los rebotes de contacto, es decir, un paso suelto en sentido contrario justo después de otro. Tiene tres niveles (OFF, LOW y HIGH); con OFF el comportamiento es el original.
