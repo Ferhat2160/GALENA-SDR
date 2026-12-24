@@ -1,25 +1,46 @@
-# Herramienta de firmware GALENA (Windows)
+# Actualizador de firmware GALENA SDR (Windows)
 
-`tools/galena_flasher.py`: respaldar, instalar y restaurar el firmware del Malahit.
+`tools/galena_flasher.py` instala, respalda y restaura el firmware de la Malahit DSP1. No hay que escribir
+direcciones ni puertos: la dirección de la flash (`0x08000000`) y el dispositivo USB se buscan solos.
 
-## Preparar Windows (una vez)
-1. Instala Python 3 desde python.org (marca "Add to PATH") y luego `pip install pyserial pyinstaller`.
-2. Descarga **dfu-util** para Windows (dfu-util.sourceforge.net) y copia `dfu-util.exe` y `libusb-1.0.dll` junto a `galena_flasher.py`.
-3. Pon la radio en DFU (apagada, mantén pulsado el botón del volumen y enciéndela) y conecta el USB. Con **Zadig** elige "STM32 BOOTLOADER" y instala el controlador **WinUSB**.
+## Para el usuario final: el .exe
 
-## Usar
-- Doble clic en `galena_flasher.py` abre la ventana con tres botones: **1. Respaldar**, **2. Instalar GALENA...**, **3. Restaurar**.
-- Primero haz siempre el respaldo. Se guarda en la carpeta `GalenaSDR_backups` de tu usuario, con su suma de control.
-- Por consola: `python galena_flasher.py backup`, `... flash galena.bin`, `... restore`, `... status`.
+1. Descarga `GalenaFlasher.exe` de la sección **Releases** del repositorio y ábrelo.
+2. Conecta la radio por USB. Si el programa no la ve, ponla en **modo DFU**: apágala, mantén pulsado el botón del volumen, enciéndela y sigue manteniéndolo 2 segundos.
+3. Pulsa **Actualizar a la última versión**. El programa:
+   - hace un respaldo de tu firmware actual si todavía no tienes uno (dos lecturas que deben coincidir),
+   - descarga la última versión publicada en GitHub,
+   - comprueba su suma SHA-256 contra la publicada en la release (si no coincide, no instala),
+   - la graba y la radio reinicia.
 
-## Un solo .exe
-```
-pyinstaller --onefile --windowed --add-binary "dfu-util.exe;." --add-binary "libusb-1.0.dll;." galena_flasher.py
-```
-El .exe queda en `dist/`.
+Otros botones: **Respaldar la radio**, **Instalar un archivo...** (un `.bin` que ya tengas) y **Restaurar el respaldo**.
+Los respaldos se guardan en la carpeta `GalenaSDR_backups` de tu usuario.
+
+### Controlador USB (solo la primera vez en Windows)
+
+Si el programa dice "falta el controlador USB":
+1. Descarga [Zadig](https://zadig.akeo.ie) y ábrelo con la radio en modo DFU.
+2. Menú *Options* → *List All Devices*. Elige **STM32 BOOTLOADER** en la lista.
+3. A la derecha del cuadro de controlador elige **WinUSB** y pulsa **Install Driver**.
+
+(El botón **Instalar controlador** del programa lo hace solo si `wdi-simple.exe` está junto al programa; no viene incluido.)
+
+## Para desarrolladores
+
+Por consola: `python galena_flasher.py status | backup | update | flash ARCHIVO.bin | restore | driver`.
+Necesita `dfu-util` (y `libusb-1.0.dll` en Windows) junto al programa o en el PATH, y `pyserial` para pedirle a la radio
+que entre sola en DFU.
+
+Pruebas (sin radio): `python tools/test_flasher.py`.
+
+El `.exe` lo construye `.github/workflows/flasher.yml` (PyInstaller + dfu-util) y lo adjunta a la release.
+A mano: `pyinstaller --onefile --windowed --name GalenaFlasher --add-binary "dfu-util.exe;." --add-binary "libusb-1.0.dll;." tools/galena_flasher.py`.
 
 ## Seguridad
-- No instala si no hay un respaldo verificado (dos lecturas iguales).
-- Revisa que el archivo sea un firmware STM32H7 antes de grabar.
-- Si algo falla, el cargador DFU sigue ahí: puedes repetir.
+
+- No instala sin un respaldo verificado (o lo crea primero en el modo "Actualizar").
+- Solo instala una descarga cuya suma SHA-256 coincide con la publicada en la release.
+- Comprueba que el archivo sea un firmware STM32H7 antes de grabar.
+- Si algo falla, el cargador DFU sigue en la radio: puedes repetir.
 - No incluyas tu respaldo del firmware original en nada que compartas.
+- Probado: la lógica (descarga, verificación, flujo de actualización) con pruebas simuladas. **No probado** con una radio real ni en Windows.

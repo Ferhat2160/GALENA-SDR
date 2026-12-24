@@ -1,0 +1,31 @@
+name: Build GalenaFlasher.exe
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Tools
+        shell: bash
+        run: |
+          pip install pyserial pyinstaller
+          curl -L -o dfu.tar.xz https://dfu-util.sourceforge.net/releases/dfu-util-0.11-binaries.tar.xz
+          tar -xf dfu.tar.xz
+          cp dfu-util-0.11-binaries/win64/dfu-util.exe dfu-util-0.11-binaries/win64/libusb-1.0.dll .
+      - name: Tests
+        run: python tools/test_flasher.py
+      - name: Build
+        run: pyinstaller --onefile --windowed --name GalenaFlasher --add-binary "dfu-util.exe;." --add-binary "libusb-1.0.dll;." tools/galena_flasher.py
+      - uses: actions/upload-artifact@v4
+        with: { name: GalenaFlasher, path: dist/GalenaFlasher.exe }
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/GalenaFlasher.exe --clobber
