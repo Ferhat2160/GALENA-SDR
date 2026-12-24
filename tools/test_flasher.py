@@ -47,4 +47,17 @@ got = [p.device for p in g.find_console_ports(ps)]
 chk(got == ["COM7", "COM8"], "puertos de la radio por VID:PID, consola (x.0) primero: %s" % got)
 chk(g.find_console_ports([P("COM3", 0x0403, 0x6001)]) == [], "ignora otros puertos serie")
 chk([p.device for p in g.find_console_ports([P("/dev/ttyACM0", product="Galena_SDR")])] == ["/dev/ttyACM0"], "nombre antiguo sigue valiendo")
+import flasher_i18n as i18n
+keys = set(i18n.LANGS["es"])
+chk(all(set(v) == keys for v in i18n.LANGS.values()), "todos los idiomas tienen las mismas %d claves" % len(keys))
+for code in i18n.LANGS:
+    i18n.set_lang(code)
+    try:
+        msgs = [g.tr("bad_size", "a.bin", 5), g.tr("bad_image", "a.bin", 1, 2), g.tr("flashing", 100, g.FLASH_BASE), g.tr("latest", "v1", "x.bin"), g.tr("q_flash", "a.bin")]
+        chk(all(msgs) and "{" not in "".join(msgs), "idioma %s: mensajes con datos bien formados" % code)
+    except Exception as e:
+        chk(False, "idioma %s: %r" % (code, e))
+    chk(g.tr("yes_words").split(), "idioma %s: palabras de confirmacion" % code)
+i18n.set_lang("en"); chk(g.tr("flash_done").startswith("Done"), "ingles")
+i18n.set_lang("es"); chk(g.tr("flash_done").startswith("Listo"), "espanol")
 print("flasher tests:", "OK" if ok else "FAILED"); sys.exit(0 if ok else 1)

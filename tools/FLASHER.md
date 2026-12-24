@@ -44,3 +44,7 @@ A mano: `pyinstaller --onefile --windowed --name GalenaFlasher --add-binary "dfu
 - Si algo falla, el cargador DFU sigue en la radio: puedes repetir.
 - No incluyas tu respaldo del firmware original en nada que compartas.
 - Probado: la lógica (descarga, verificación, flujo de actualización) con pruebas simuladas. **No probado** con una radio real ni en Windows.
+
+## Idioma
+
+La ventana habla español, inglés, portugués, francés, alemán, italiano y ruso. Al abrirla usa el idioma de Windows (o el que elegiste la última vez); se cambia con la lista **Idioma** de arriba a la derecha y la elección se guarda en `~/.galena_flasher.json`. Por consola: `galena_flasher.py --lang en status`. Los textos están en `flasher_i18n.py`: para añadir un idioma se copia un bloque, se traduce y se añade su nombre.
