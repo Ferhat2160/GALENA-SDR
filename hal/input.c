@@ -94,13 +94,28 @@ void knob_adc_init(void)
     s_adc_ok = ok && wait_set(&ADC1->ISR, ADC_ISR_ADRDY, true);
 }
 
-/* one conversion (~2 ms with stock's oversampling); 0xffff if the ADC is not ready */
+/* Wait for a flag for up to 100 ms. The audio interrupt (62 % of the time at half CPU speed, in blocks of
+ * several ms) can keep this loop from running while the conversion is long finished; 10 ms was too short, and
+ * a conversion left behind by a time-out made the next read return the previous channel's value (the battery
+ * read the knob and the other way round). The flags stay set until the data register is read, so waiting
+ * longer is harmless. */
+static bool adc_wait(volatile uint32_t *r, uint32_t m, bool want)
+{
+    for (uint32_t t0 = DWT->CYCCNT; (DWT->CYCCNT - t0) < clock_cpu_hz() / 10u;)
+        if (((*r & m) != 0) == want) return true;
+    return false;
+}
+
+/* one conversion (~1-2 ms with stock's oversampling); 0xffff if the ADC is not ready */
 static uint16_t adc_convert(uint32_t ch)
 {
     if (!s_adc_ok) return 0xffffu;
+    if ((ADC1->CR & ADC_CR_ADSTART) && !adc_wait(&ADC1->CR, ADC_CR_ADSTART, false)) return 0xffffu;   /* one still running */
+    if (ADC1->ISR & ADC_ISR_EOC) (void)ADC1->DR;                                  /* a result nobody took */
+    ADC1->ISR = ADC_ISR_EOC | ADC_ISR_EOS | ADC_ISR_OVR;
     ADC1->SQR1 = ch << 6;
     ADC1->CR |= ADC_CR_ADSTART;
-    if (!wait_set(&ADC1->ISR, ADC_ISR_EOC, true)) return 0xffffu;
+    if (!adc_wait(&ADC1->ISR, ADC_ISR_EOC, true)) return 0xffffu;
     return (uint16_t)ADC1->DR;
 }
 bool input_power_button(void) { return (GPIOC->IDR >> 13) & 1u; }

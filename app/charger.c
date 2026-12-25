@@ -1,8 +1,12 @@
 /* charger.c — see charger.h. */
 #include "charger.h"
 
-#define RISE_MV      45.0f            /* rise within the window that means "charger plugged in" */
-#define FALL_MV      45.0f            /* fall from the charging peak that means "pulled" */
+#define RISE_MV      90.0f            /* rise within the window that means "charger plugged in" (voltage only: audio load
+                                       * at a slow CPU moves the cell by 100 mV in bursts, a charger by 150 or more) */
+#define RISE_N       24               /* ... and it has to stay that way for 24 readings (6 s) */
+#define FALL_MV      70.0f            /* fall from the charging peak that means "pulled" */
+#define RIPPLE_MV    12.0f            /* mean reading-to-average distance above which the display is slowed */
+#define ALPHA_SLOW   0.08f
 #define FULL_MV      4170.0f
 #define FLAT_MV      12.0f            /* full: it moved less than this in the window */
 #define IR_MV        60.0f
@@ -27,7 +31,11 @@ static void hfill(charger_t *c, float v)
 uint32_t charger_update(charger_t *c, uint32_t mv, bool usb_host, uint32_t now_ms)
 {
     if (c->n++ == 0) { c->v = (float)mv; hfill(c, c->v); c->hist_at = now_ms; c->peak = c->v; }
-    else c->v += ALPHA * ((float)mv - c->v);
+    else {
+        const float d = (float)mv - c->v;
+        c->ripple += 0.1f * ((d < 0 ? -d : d) - c->ripple);
+        c->v += (c->ripple > RIPPLE_MV ? ALPHA_SLOW : ALPHA) * d;     /* a swinging cell (audio load) is shown calmer */
+    }
 
     if (now_ms - c->hist_at >= 2000u) {
         c->hist_at = now_ms;
@@ -39,10 +47,11 @@ uint32_t charger_update(charger_t *c, uint32_t mv, bool usb_host, uint32_t now_m
     if (usb_host) {                                        /* a host that is awake supplies 5 V */
         if (!c->charging) { c->charging = true; c->peak = c->v; }
     } else if (!c->charging) {
-        if (c->v - hmin(c) >= RISE_MV) { c->charging = true; c->peak = c->v; }
+        c->rise_n = c->v - hmin(c) >= RISE_MV ? c->rise_n + 1 : 0;
+        if (c->rise_n >= RISE_N) { c->charging = true; c->peak = c->v; c->rise_n = 0; }
     } else {
         if (c->v > c->peak) c->peak = c->v;
-        if (c->v <= c->peak - FALL_MV) { c->charging = false; hfill(c, c->v); }
+        if (c->v <= c->peak - FALL_MV) { c->charging = false; c->rise_n = 0; hfill(c, c->v); }
     }
     if (usb_host && c->charging && c->v < c->peak - FALL_MV) c->peak = c->v;   /* heavy load, host still there */
 
