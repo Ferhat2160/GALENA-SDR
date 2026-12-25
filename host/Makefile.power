@@ -1,0 +1,7 @@
+# Host tests of the battery / charger code:   make -f Makefile.power
+CC ?= cc
+CFLAGS = -O2 -g -std=gnu11 -Wall -Wextra -I../app
+test: test_charger
+	./test_charger
+test_charger: test_charger.c ../app/charger.c ../app/charger.h
+	$(CC) $(CFLAGS) test_charger.c ../app/charger.c -o $@

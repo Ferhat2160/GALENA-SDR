@@ -29,6 +29,7 @@
 #include "geo.h"
 #include "band_plan.h"
 #include "battery.h"
+#include "charger.h"
 #include "sonde_iq.h"
 #include "rs41_rx.h"
 #include "pocsag_rx.h"
@@ -42,6 +43,9 @@
 #include "version.h"
 #include "horus_rx.h"
 #include "audio_proc.h"
+#if COOEE_CNR
+#include "ap_cnr.h"
+#endif
 #include "noise_blanker.h"
 #include "rds.h"
 #include "ft8_timesync.h"
@@ -109,7 +113,9 @@ static uint32_t s_tone_ph;
 static volatile bool s_iq_log = true;
 
 /* settings: what the UI edits, what the hardware has, what FRAM has */
-static settings_t s_set, s_hw, s_saved;
+static settings_t s_set;
+/* DTCM is full: these two copies live in AXI-SRAM (not zeroed at start, see the memset in main) */
+__attribute__((section(".axisram"))) static settings_t s_hw, s_saved;
 static bool s_hw_valid, s_save_ok;
 static uint32_t s_cpu_apply_at;               /* boot: when to apply the saved CPU speed (0 = nothing pending) */
 static uint8_t  s_slow_blocks;                /* consecutive audio blocks that used > 85 % of their time */
@@ -286,10 +292,51 @@ static float front_gain_db(void)
            + (s_set.preamp ? 15.0f : 0.0f);
 }
 
+/* Neural NR memory (ap_hn_t, 47 KB): heap, only while NR Model NEURAL is on. Kept in AXI SRAM it left FT8 and
+ * LRPT no room to start. Attached and detached with the audio interrupt masked: that interrupt is the only
+ * user. */
+static ap_hn_t *s_hn;
+
+static void hn_release(void)
+{
+    if (!s_hn) return;
+    NVIC_DisableIRQ(DMA2_Stream5_IRQn);
+    audio_proc_attach_hn(&s_ap, NULL);
+    NVIC_EnableIRQ(DMA2_Stream5_IRQn);
+    free(s_hn); s_hn = NULL;
+}
+
+static bool hn_acquire(void)
+{
+    if (s_hn) return true;
+    ap_hn_t *h = malloc(sizeof *h);
+    if (!h || ap_hn_init(h) != 0) { free(h); return false; }
+    NVIC_DisableIRQ(DMA2_Stream5_IRQn);
+    audio_proc_attach_hn(&s_ap, h);
+    NVIC_EnableIRQ(DMA2_Stream5_IRQn);
+    s_hn = h;
+    return true;
+}
+
+/* NEURAL cannot get its memory (a big decoder holds the heap): NR off, and say so. */
+static void hn_give_up(const char *why)
+{
+    hn_release();
+    if (s_set.nr_model != AP_NRM_NEURAL) return;
+    s_set.nr_on = 0;
+    ui_decode_line("NR NEURAL: no room next to this decoder (NR off)");
+    rtt_printf("NR NEURAL: %s; NR off\n", why);
+}
+
 static void apply_audio(void)
 {
     ap_config_t c;
     ap_config_default(&c);
+#if !COOEE_HN
+    if (s_set.nr_model == AP_NRM_NEURAL) s_set.nr_model = AP_NRM_CLASSIC;           /* this build has no neural NR */
+#endif
+    if (s_set.nr_on && s_set.nr_model == AP_NRM_NEURAL) { if (!hn_acquire()) hn_give_up("no heap for its 47 KB"); }
+    else hn_release();
     c.nr_on = s_set.nr_on; c.nr_thresh = s_set.nr_thresh; c.nr_model = s_set.nr_model;
     c.nr_mix = s_set.nr_mix;
     c.anf_mode = (s_set.mode == DM_WFM || s_set.mode == DM_CW) ? 0 : s_set.anf_mode;   /* it would eat the CW tone / the music */
@@ -921,6 +968,7 @@ static void lrpt_stop(void)
 static bool lrpt_start(void)
 {
     lrpt_stop();
+    if (s_hn) hn_give_up("LRPT needs the heap");        /* the picture, the I/Q ring and the decoder take almost all of it */
     mesh_stop();                                      /* frees the shared I/Q ring */
     s_lrpt = malloc(sizeof *s_lrpt);
     s_sstv_img = s_lrpt ? calloc(UI_SSTV_W * UI_SSTV_H, sizeof *s_sstv_img) : NULL;
@@ -1034,8 +1082,10 @@ static void start_decoder(int dec)
         navtex_rx_init(&s_navtex, &c, on_text, NULL);
     }
     if (dec == DEC_FT8 || dec == DEC_FT4) {
-        if (!ftx_rx_start(dec == DEC_FT8 ? FTX_RX_FT8 : FTX_RX_FT4, RX_FS_OUT, 200.0f, 3000.0f))
-            rtt_printf("decoder: start failed (heap)\n");
+        const ftx_rx_proto_t p = dec == DEC_FT8 ? FTX_RX_FT8 : FTX_RX_FT4;
+        bool ok = ftx_rx_start(p, RX_FS_OUT, 200.0f, 3000.0f);
+        if (!ok && s_hn) { hn_give_up("FT8/FT4 needs the heap"); ok = ftx_rx_start(p, RX_FS_OUT, 200.0f, 3000.0f); }
+        if (!ok) rtt_printf("decoder: start failed (heap)\n");
     }
     if (dec == DEC_HORUS && !horus_start()) rtt_printf("decoder: HORUS start failed (heap)\n");
     if (dec == DEC_SONDE && !sonde_start()) rtt_printf("decoder: SONDE start failed (heap)\n");
@@ -1161,30 +1211,17 @@ static void save_settings(const char *why)
     rtt_printf("settings: %s (%s)\n", ok ? "saved" : "SAVE FAILED", why);
 }
 
-/* POWER HOLD = SLEEP: settings saved, then the screen, the speaker amp, the codec output and the preamp go off, the CPU drops
- * to half speed and the I/Q handler stops doing DSP (so the core sleeps in WFI between SysTick ticks). A 40 ms press of the
- * power button wakes it right where it was: nothing is reset, the dial, mode and decoder are unchanged. Returns on wake. */
+/* POWER HOLD = SLEEP: settings saved, then the same MCU Standby as a power-off (board_power_off: 3.3 V rail
+ * off, clocks and peripherals released, a few uA in the MCU). A press of the power button wakes it through a normal boot:
+ * the dial, mode and decoder come back from the saved settings. Does not return. (It used to idle at half speed with
+ * the tuner and codec powered: 150-160 mA.) */
 static void deep_sleep(void)
 {
+    rtt_printf("sleep: Standby, the power button restarts\n");
     save_settings("sleep");
     lcd_backlight(0); ili9488_sleep(true);
-    board_speaker(false); codec_mute(true); fe_preamp(false);
-    s_asleep = true;
-    clock_set_speed(1);
-    rtt_printf("sleep: power button wakes\n");
-    while (input_power_button()) { wdg_kick(); board_delay_ms(5); }           /* the hold that got us here must end first */
-    board_delay_ms(100);
-    for (uint32_t quiet = 0;;) {
-        wdg_kick();
-        __WFI();                                                               /* SysTick wakes it every ms */
-        if (input_power_button()) { if (++quiet >= 40) break; } else quiet = 0;
-    }
-    clock_set_speed(s_set.cpu_step);
-    s_asleep = false;
-    codec_mute(false); fe_preamp(s_set.preamp); board_speaker(true);
-    ili9488_sleep(false);
-    while (input_power_button()) { wdg_kick(); board_delay_ms(5); }           /* wait for the release */
-    rtt_printf("sleep: awake\n");
+    board_delay_ms(50);
+    board_power_off();
 }
 
 /* FT8/FT4 time sync is locked and has nothing left to slew: the UTC clock is right
@@ -1412,6 +1449,51 @@ static float smeter_dbm(float dbfs)
     return dbfs - front_gain_db() - 45.0f;
 }
 
+#if COOEE_CNR
+/* console "nrbench": the voice NR network (dsp/ap_cnr.c) on 200 hops (2 s) of noise and a
+ * tone, timed per slice with the cycle counter. The audio interrupt keeps running, so the
+ * smallest time of each slice is the clean figure; the mean includes preemption. */
+static uint32_t nr_cyc(void) { return DWT->CYCCNT; }
+static void nr_bench(void)
+{
+    ap_cnr_t *c = malloc(sizeof *c);
+    if (!c || ap_cnr_init(c)) { rtt_printf("nrbench: no heap (%lu bytes)\n", (unsigned long)sizeof *c); free(c); return; }
+    uint32_t mn[CNR_STEPS]; uint64_t tot = 0; uint32_t st = 1;
+    for (int s = 0; s < CNR_STEPS; ++s) mn[s] = 0xFFFFFFFFu;
+    float in[CNR_HOP], ph = 0.0f;
+    const int H = 200;
+    for (int h = 0; h < H; ++h) {
+        for (int i = 0; i < CNR_HOP; ++i) {
+            st = st * 1664525u + 1013904223u;
+            ph += 0.3076f; if (ph > 6.2832f) ph -= 6.2832f;
+            in[i] = 0.1f * sinf(ph) + 0.05f * ((float)(st >> 8) / 16777216.0f - 0.5f);
+        }
+        ap_cnr_begin(c, in);
+        for (int s = 0; s < CNR_STEPS; ++s) {
+            uint32_t c0 = DWT->CYCCNT;
+            ap_cnr_work(c, 1);
+            uint32_t dc = DWT->CYCCNT - c0;
+            tot += dc; if (dc < mn[s]) mn[s] = dc;
+        }
+        wdg_kick();
+    }
+    float mhz = (float)clock_cpu_hz() / 1e6f;
+    uint32_t sum = 0, big = 0;
+    for (int s = 0; s < CNR_STEPS; ++s) { sum += mn[s]; if (mn[s] > big) big = mn[s]; }
+    rtt_printf("nrbench: %s (%d int8 weights), per 10 ms hop: %.2f M cycles clean (%.1f %% of the CPU), mean %.2f M; largest slice %.2f ms\n  slices (k cycles):",
+               CNR_MODEL_NAME, CNR_PARAMS_Q8, (double)(sum / 1e6f), (double)(sum * 100.0f / (mhz * 1e4f)),
+               (double)((float)tot / H / 1e6f), (double)(big / mhz / 1000.0f));
+    for (int s = 0; s < CNR_STEPS; ++s) rtt_printf(" %lu", (unsigned long)(mn[s] / 1000));
+    rtt_printf("\n");
+    uint32_t pt[6];
+    ap_cnr_bench_parts(c, nr_cyc, pt);
+    rtt_printf("  time slice parts (k cycles): t_ih %lu, t_hh %lu, t_fc %lu, GRU update %lu, layer norm %lu; t_ih matrix loop only %lu\n",
+               (unsigned long)(pt[0] / 1000), (unsigned long)(pt[1] / 1000), (unsigned long)(pt[2] / 1000),
+               (unsigned long)(pt[3] / 1000), (unsigned long)(pt[4] / 1000), (unsigned long)(pt[5] / 1000));
+    free(c);
+}
+#endif
+
 static void console_request(int rc, int32_t ra, int32_t ra2)
 {
     switch (rc) {
@@ -1440,6 +1522,9 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
         rtt_printf("clock set from host (was %+ld ms off)%s\n", (long)(now - t), r ? ", RTC updated" : ", no RTC");
         break; }
     case CMD_PRESEL: fe_force_lf((uint8_t)ra); rtt_printf("preselector forced to 0x%02lx\n", (long)ra); break;
+#if COOEE_CNR
+    case CMD_NRBENCH: nr_bench(); rtt_printf("> "); return;
+#endif
     case CMD_STATUS:
         rtt_printf("stack: %lu of %lu bytes used at most\n", (unsigned long)fault_stack_used(), (unsigned long)fault_stack_size());
         { struct mallinfo mi = mallinfo();
@@ -1568,6 +1653,10 @@ static void console_request(int rc, int32_t ra, int32_t ra2)
 
 int main(void)
 {
+    {   /* ITCM working buffers (linker .itcm_bss, NOLOAD): zero them like .bss */
+        extern uint32_t _sitcm[], _eitcm[];
+        for (volatile uint32_t *p = _sitcm; p < _eitcm; ++p) *p = 0;
+    }
     dfu_boot_check();                 /* stock: volume-encoder button held at power-on -> USB DFU */
     clock_init();
     mpu_cache_init();
@@ -1578,6 +1667,7 @@ int main(void)
     rtt_printf("%s\n", clock_report());
     rtt_printf("%s\n", fault_report());
     rtt_printf("boot: DFU check read PA1 %s (0 = knob held)\n", dfu_boot_pa1_reads());
+    if (board_off_report()) rtt_printf("%s\n", board_off_report());
 
     /* clock from the RTC (stock keeps it on LSE + backup battery) */
     bool rtc = rtc_start();
@@ -1603,6 +1693,7 @@ int main(void)
         s_set.decoder = DEC_OFF;
         s_set.usb_audio = 0;
     }
+    memset(&s_hw, 0, sizeof s_hw);
     s_saved = s_set;
 
     usb_audio_boot_check();
@@ -1865,25 +1956,33 @@ int main(void)
             int sm = (int)((s_st.smeter_dbm + 127.0f) / 94.0f * 30.0f);
             usb_cat_publish(s_set.freq_hz, TSM[s_set.mode], sm < 0 ? 0 : sm > 30 ? 30 : sm, s_set.volume * 4);
         }
-        /* the voltage shown next to the battery icon follows the cell every second (smoothed
-         * over ~4 s); the percentage keeps its slow 5 s average, as the audio load moves the
-         * voltage by tens of mV */
-        if (now_ms - last_batt >= 1000 || !last_batt) {
+        /* the cell is read 4 times a second. The voltage next to the icon is a ~0.5 s average (it used to
+         * be 4 s and looked frozen); the percentage keeps its slow average (the audio load moves the
+         * voltage by tens of mV) but takes the charge drop off while charging. charger.c decides whether
+         * a charger is plugged in. */
+        if (now_ms - last_batt >= 250 || !last_batt) {
             last_batt = now_ms | 1u;
-            static batt_avg_t avg_pct, avg_v;
+            static batt_avg_t avg_pct;
+            static charger_t chg;
             static unsigned batt_tick;
             uint16_t raw = battery_adc_read();
-            if (raw == 0xffff) { s_st.batt_pct = -1; s_st.batt_mv = 0; }
+            if (raw == 0xffff) { s_st.batt_pct = -1; s_st.batt_mv = 0; s_st.charging = s_st.batt_full = false; }
             else {
                 const uint32_t mv = battery_mv(raw);
-                s_st.batt_mv = (uint16_t)batt_avg_push(&avg_v, mv);
-                if (batt_tick++ % 5 == 0) s_st.batt_pct = batt_pct_from_mv(batt_avg_push(&avg_pct, mv));
+                const bool was = chg.charging, wasf = chg.full;
+                s_st.batt_mv = (uint16_t)charger_update(&chg, mv, usb_host_active(), now_ms);
+                s_st.charging = chg.charging; s_st.batt_full = chg.full;
+                if (chg.charging != was || chg.full != wasf)
+                    rtt_printf("battery: %s (%u mV, USB host %s)\n", chg.full ? "charged" : chg.charging ? "charging" : "on battery",
+                               (unsigned)s_st.batt_mv, usb_host_active() ? "awake" : "none");
+                if (batt_tick++ % 20 == 0 || chg.charging != was || chg.full != wasf)
+                    s_st.batt_pct = batt_pct_from_mv(batt_avg_push(&avg_pct, charger_gauge_mv(&chg)));
             }
             /* low battery: 15 % -> blink + ECO, 5 % -> blink + MAX ECO; leaves again 3 % higher (no flapping) */
             {
                 const int pc = s_st.batt_pct;
                 uint8_t lo = s_st.batt_low;
-                if (!s_set.batt_warn || pc < 0) lo = 0;
+                if (!s_set.batt_warn || pc < 0 || s_st.charging) lo = 0;
                 else {
                     if (lo == 0 && pc <= 15) lo = 1;
                     if (lo < 2 && pc <= 5) lo = 2;
@@ -2096,7 +2195,7 @@ int main(void)
                            (unsigned long)iu, (unsigned long)io, aon ? "streaming" : "idle", (unsigned long)au, (unsigned long)ao);
             }
             static uint32_t nb;
-            if ((nb++ % 12) == 0) rtt_printf("battery: raw %u (%lu mV)\n", battery_adc_read(), (unsigned long)battery_mv(battery_adc_read()));
+            if ((nb++ % 12) == 0) rtt_printf("battery: raw %u (%lu mV)%s%s\n", battery_adc_read(), (unsigned long)battery_mv(battery_adc_read()), s_st.charging ? ", charging" : "", s_st.batt_full ? " (full)" : "");
         }
         /* nothing left to do this pass: sleep the core until the next interrupt (SysTick 1 kHz at the latest,
          * the SAI DMA, USB and the touch/encoder lines earlier). The loop used to spin flat out. Peripherals

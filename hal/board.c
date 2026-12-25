@@ -4,6 +4,7 @@
  *   ShiftReg PD10 latch (low during shift), PD13 clk, PD12 data — 8-bit
  * Each bus clocks data on the rising edge, 1 us half-period, 100 us after word. */
 #include "hal.h"
+#include <stdio.h>
 #include "msi001.h"
 #include "codec_nau88c22.h"
 #include "frontend.h"
@@ -122,24 +123,142 @@ void fe_bpf_lines(uint8_t v)
     GPIOE->BSRR = setm | (clr << 16);
 }
 void fe_preamp(bool on) { set(GPIOE, 0, on); }
-/* Stock holds the 3.3 V regulator on with PC6 (set first thing at 0x080093a0); the
- * power-off path releases it. On USB power the board may stay up: then we just stop. */
+/* Power off as stock 1.10d does it (0x08009904): the MCU is not switched off by
+ * releasing PC6 (that only drops the 3.3 V rail: the screen goes dark but the CPU
+ * keeps running from the battery, bench 2026-12-14). Stock waits for the button
+ * release, resets the clock tree to HSI (0x08001830), releases every peripheral and
+ * puts the MCU in Standby with wake-up pin 4 (PC13, the power button) armed: a
+ * press wakes it through a reset, i.e. a normal boot.
+ * The independent watchdog keeps counting in Standby (option byte default) and
+ * would wake the radio ~8 s later: BKP8R marks the power-off, and
+ * board_off_check() at the next boot sends a watchdog wake-up back to Standby,
+ * where it then stays (the watchdog is not running after that reset).
+ * Fallback: if the chip only reaches Stop (or does not sleep at all), the button
+ * still restarts it: EXTI13 (PC13 rising) ends the WFI, and a press then resets
+ * the MCU. The next boot logs which of the two happened, and what woke the CPU.
+ * Bench 2026-12-14: with this sequence the radio reaches Standby ("power-on: from
+ * Standby", CPUCR SBF). Two earlier tries did not: a SysTick left pending kept
+ * the CPU awake, and with WFE + an EXTI event instead of WFI the D1 domain never
+ * entered Standby. */
+#define OFF_MAGIC 0x0FF0B007u
+
+static bool pc13_pressed(void)
+{
+    RCC->AHB4ENR |= RCC_AHB4ENR_GPIOCEN; (void)RCC->AHB4ENR;
+    return (GPIOC->IDR >> 13) & 1u;
+}
+
+__attribute__((noreturn)) void board_standby(void)
+{
+    __disable_irq();
+    SysTick->CTRL = 0; SysTick->LOAD = 0; SysTick->VAL = 0;
+    /* a SysTick that fired while interrupts were off stays pending and would end
+     * every WFI/WFE at once (first bench try: the CPU never slept) */
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
+    for (uint32_t i = 0; i < 8; ++i) { NVIC->ICER[i] = 0xffffffffu; NVIC->ICPR[i] = 0xffffffffu; }
+    SCB_DisableDCache();
+    SCB_DisableICache();
+
+    /* clock tree back to HSI, PLLs and HSE off (stock 0x08001830), then leave the
+     * VOS0 overdrive (clock.c sets it for 480 MHz) */
+    RCC->CR |= RCC_CR_HSION;
+    while (!(RCC->CR & RCC_CR_HSIRDY)) {}
+    RCC->CFGR = 0;
+    while (RCC->CFGR & RCC_CFGR_SWS) {}
+    RCC->CR &= 0xEAF6FFFFu;                          /* HSE, CSS, PLL1/2/3 off (stock mask) */
+    RCC->D1CFGR = 0; RCC->D2CFGR = 0; RCC->D3CFGR = 0;
+    RCC->CIER = 0;
+    RCC->APB4ENR |= RCC_APB4ENR_SYSCFGEN; (void)RCC->APB4ENR;
+    if (SYSCFG->PWRCR & SYSCFG_PWRCR_ODEN) {
+        SYSCFG->PWRCR &= ~SYSCFG_PWRCR_ODEN;
+        for (uint32_t t = 0; t < 100000u && !(PWR->D3CR & PWR_D3CR_VOSRDY); ++t) {}
+    }
+    /* fallback wake: EXTI13 <- PC13 rising, as an interrupt that is enabled in the
+     * NVIC but masked by PRIMASK: it ends a WFI without running a handler */
+    SYSCFG->EXTICR[3] = (SYSCFG->EXTICR[3] & ~(0xfu << 4)) | (2u << 4);
+    EXTI->RTSR1 |= 1u << 13;
+    EXTI_D1->EMR1 &= ~(1u << 13);
+    EXTI_D1->PR1 = 1u << 13;
+    EXTI_D1->IMR1 |= 1u << 13;
+    NVIC->ICPR[EXTI15_10_IRQn >> 5] = 1u << (EXTI15_10_IRQn & 31);
+    NVIC->ISER[EXTI15_10_IRQn >> 5] = 1u << (EXTI15_10_IRQn & 31);
+
+    /* release every peripheral (stock clears all enables): D2 and D3 only enter
+     * DStandby when the CPU has no peripheral allocated there */
+    RCC->AHB3ENR = 0; RCC->AHB1ENR = 0; RCC->AHB2ENR = 0; RCC->AHB4ENR = 0;
+    RCC->APB3ENR = 0; RCC->APB1LENR = 0; RCC->APB1HENR = 0; RCC->APB2ENR = 0; RCC->APB4ENR = 0;
+    RCC->AHB3LPENR = 0; RCC->AHB1LPENR = 0; RCC->AHB2LPENR = 0; RCC->AHB4LPENR = 0;
+    RCC->APB3LPENR = 0; RCC->APB1LLPENR = 0; RCC->APB1HLPENR = 0; RCC->APB2LPENR = 0; RCC->APB4LPENR = 0;
+    __DSB();
+    /* wake-up pin 4 = PC13: rising edge (pressed = high), no pull (stock mask 0xF000C0C0) */
+    PWR->WKUPEPR &= ~PWR_WKUPEPR_WKUPEN4;
+    PWR->WKUPCR = PWR_WKUPCR_WKUPC4;
+    PWR->WKUPEPR = (PWR->WKUPEPR & 0xF000C0C0u) | PWR_WKUPEPR_WKUPEN4;
+    PWR->CPUCR |= PWR_CPUCR_CSSF;                    /* clear the old Standby/Stop flags */
+    PWR->CPUCR |= PWR_CPUCR_PDDS_D1 | PWR_CPUCR_PDDS_D2 | PWR_CPUCR_PDDS_D3;
+    DBGMCU->CR = 0;                                  /* no debug clocks kept in low power */
+    SCB->SCR |= SCB_SCR_SLEEPDEEP_Msk;
+    __DSB(); __ISB();
+    /* what ended the first WFI, for the boot log if Standby is not reached */
+    uint32_t wakes = 0, icsr = 0, ispr = 0, pr = 0, cpucr = 0;
+    for (;;) {
+        __WFI();                                     /* Standby: never returns (wake = reset) */
+        if (!wakes++) {
+            icsr = SCB->ICSR; pr = EXTI_D1->PR1 | EXTI_D1->PR2 | EXTI_D1->PR3; cpucr = PWR->CPUCR;
+            for (uint32_t i = 0; i < 8; ++i) if (NVIC->ISPR[i]) { ispr = (i << 28) | (NVIC->ISPR[i] & 0x0fffffffu); break; }
+        }
+        if (pc13_pressed()) {                        /* Stop or no sleep: the button restarts */
+            RCC->APB4ENR |= RCC_APB4ENR_RTCAPBEN; (void)RCC->APB4ENR;
+            PWR->CR1 |= PWR_CR1_DBP;
+            RTC->BKP9R = 0x57090000u | (cpucr & 0xffffu);
+            RTC->BKP10R = wakes; RTC->BKP11R = icsr; RTC->BKP12R = ispr; RTC->BKP13R = pr;
+            RTC->BKP14R = PWR->CPUCR;
+            NVIC_SystemReset();
+        }
+        RCC->AHB4ENR = 0;
+        EXTI_D1->PR1 = 1u << 13;
+        NVIC->ICPR[EXTI15_10_IRQn >> 5] = 1u << (EXTI15_10_IRQn & 31);
+    }
+}
+
 void board_power_off(void)
 {
     __disable_irq();
-    set(GPIOC, 6, 0);
     set(GPIOE, 1, 0);                                /* speaker amp off */
-    /* If something else (USB VBUS) keeps the MCU powered, the radio only looks off:
-     * keep feeding the watchdog, and restart when the power button is pressed again
-     * (bench 2026-12-12: without this it needed a battery disconnect to come back). */
+    set(GPIOC, 6, 0);                                /* 3.3 V rail off (screen, tuner, codec) */
     while ((GPIOC->IDR >> 13) & 1u) { IWDG1->KR = 0xAAAA; }          /* wait for the release */
-    for (uint32_t quiet = 0;;) {
-        IWDG1->KR = 0xAAAA;
-        board_delay_us(1000);
-        if ((GPIOC->IDR >> 13) & 1u) { if (++quiet >= 50) NVIC_SystemReset(); }   /* 50 ms press */
-        else quiet = 0;
-    }
+    board_delay_ms(20);                              /* button bounce: no wake-up at once */
+    RCC->APB4ENR |= RCC_APB4ENR_RTCAPBEN; (void)RCC->APB4ENR;
+    PWR->CR1 |= PWR_CR1_DBP;
+    RTC->BKP8R = OFF_MAGIC;
+    RTC->BKP9R = 0; RTC->BKP15R = 0;
+    board_standby();
 }
+
+/* First thing at boot (backup domain access on, clocks at reset state). */
+static char s_off_msg[200];
+void board_off_check(void)
+{
+    if (RTC->BKP8R != OFF_MAGIC) return;
+    bool pressed = (GPIOC->IDR >> 13) & 1u;
+    if ((RCC->RSR & RCC_RSR_IWDG1RSTF) && !pressed) {
+        RCC->RSR |= RCC_RSR_RMVF;                    /* not a hang: do not report it next boot */
+        RTC->BKP15R++;                               /* watchdog wake-ups, for the boot log */
+        board_standby();                             /* the watchdog woke us: stay off */
+    }
+    uint32_t cpucr = PWR->CPUCR, fb = RTC->BKP9R;
+    RTC->BKP8R = 0; RTC->BKP9R = 0;
+    if ((fb >> 16) == 0x5709u)
+        snprintf(s_off_msg, sizeof s_off_msg, "power-on: button after power-off, Standby NOT reached: "
+                 "%lu watchdog wake-ups, then %lu WFI returns, first: CPUCR 0x%04lx ICSR 0x%08lx ISPR 0x%08lx EXTI PR 0x%08lx; CPUCR at button 0x%04lx",
+                 (unsigned long)RTC->BKP15R, (unsigned long)RTC->BKP10R, (unsigned long)(fb & 0xffffu), (unsigned long)RTC->BKP11R,
+                 (unsigned long)RTC->BKP12R, (unsigned long)RTC->BKP13R, (unsigned long)(RTC->BKP14R & 0xffffu));
+    else
+        snprintf(s_off_msg, sizeof s_off_msg, "power-on: from %s after power-off (CPUCR 0x%04lx, %lu watchdog wake-ups)",
+                 (cpucr & PWR_CPUCR_SBF) ? "Standby" : "an unknown state", (unsigned long)(cpucr & 0xffffu),
+                 (unsigned long)RTC->BKP15R);
+}
+const char *board_off_report(void) { return s_off_msg[0] ? s_off_msg : NULL; }
 void fe_delay_us(uint32_t us) { board_delay_us(us); }
 
 /* ---- MPU + caches ---------------------------------------------------------- */

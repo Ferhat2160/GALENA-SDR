@@ -1,6 +1,6 @@
 # Instalar GALENA SDR
 
-Para la Malahit DSP1 (STM32H743VIT6). El archivo `GALENA-SDR_v0.4.0.bin` está en la sección **Releases** del repositorio. Se graba en la dirección **`0x08000000`**.
+Para la Malahit DSP1 (STM32H743VIT6). El archivo `GALENA-SDR_v0.5.0.bin` está en la sección **Releases** del repositorio. Se graba en la dirección **`0x08000000`**.
 
 ## Lo más fácil: GalenaFlasher.exe (Windows)
 
@@ -8,10 +8,10 @@ Descarga `GalenaFlasher.exe` de **Releases**, ábrelo con la radio conectada por
 
 > **Antes de nada, respalda el firmware de fábrica** (ver el README). Sin copia no hay vuelta atrás. Este firmware no se ha probado en todas las variantes de la placa.
 
-Suma de control SHA-256 de `GALENA-SDR_v0.4.0.bin`:
+Suma de control SHA-256 de `GALENA-SDR_v0.5.0.bin`:
 
 ```
-3e4118ac73a7a889a668a37a5f831283c41f68af9b68eb721a1667b22ee5b310
+a0fda353b5c73e21579d9a12aebccbf9c4eb4c295bd3d09b2534419f6ac6cbd8
 ```
 
 ## 1. Poner la radio en modo DFU
@@ -25,7 +25,7 @@ Suma de control SHA-256 de `GALENA-SDR_v0.4.0.bin`:
 1. Instala [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html).
 2. Elige **USB** en el selector de conexión (arriba a la derecha) y pulsa el botón de refrescar junto a "USB configuration". Debe salir un dispositivo (Port USB1). Pulsa **Connect**.
 3. Ve a la pestaña **Erasing & Programming** (icono de lápiz a la izquierda).
-4. En **File path** elige `GALENA-SDR_v0.4.0.bin`. En **Start address** escribe `0x08000000`.
+4. En **File path** elige `GALENA-SDR_v0.5.0.bin`. En **Start address** escribe `0x08000000`.
 5. Marca **Verify programming** y **Run after programming**. No marques "Full chip erase".
 6. Pulsa **Start Programming** y espera a "File download complete". No desconectes el USB.
 7. Pulsa **Disconnect**. La radio reinicia con GALENA.
@@ -33,7 +33,7 @@ Suma de control SHA-256 de `GALENA-SDR_v0.4.0.bin`:
 ## 3. Con dfu-util (Linux, WSL o Windows)
 
 ```
-dfu-util -a 0 -s 0x08000000:leave -D GALENA-SDR_v0.4.0.bin
+dfu-util -a 0 -s 0x08000000:leave -D GALENA-SDR_v0.5.0.bin
 ```
 
 Al terminar, `dfu-util` suele mostrar un error de `get_status`: es normal, la radio reinicia de inmediato. Lo importante es ver `File downloaded successfully`.
@@ -41,7 +41,7 @@ Al terminar, `dfu-util` suele mostrar un error de `get_status`: es normal, la ra
 - En Windows hace falta el controlador **WinUSB** para el dispositivo `0483:df11` (se instala con [Zadig](https://zadig.akeo.ie)). CubeProgrammer instala el suyo.
 - En WSL, adjunta el USB con `usbipd` (`usbipd attach --wsl --busid <id>`) y usa `sudo`.
 
-Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.4.0.bin`.
+Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.5.0.bin`.
 
 ## 4. Si algo sale mal
 
@@ -49,7 +49,14 @@ Para comprobar la grabación en Linux/WSL: `sha256sum GALENA-SDR_v0.4.0.bin`.
 - Para volver al firmware original, graba tu respaldo en `0x08000000` con cualquiera de los dos métodos.
 - No alimentes la radio con batería débil durante la grabación.
 
-## Novedades de esta versión (0.4.0)
+## Novedades de esta versión (0.5.0): energía y reducción de ruido
+
+- **Apagado real:** la pulsación larga ahora apaga la radio de verdad (modo Standby del procesador). El consumo cae a unos 0,4 mA, y la suspensión deja de mantener la radio encendida. Se enciende de nuevo con el botón.
+- **Batería:** el voltaje se actualiza cuatro veces por segundo y ya no se ve amortiguado. Mientras la radio carga por USB, el icono de la batería se pone cian con un rayo, y verde cuando está llena. El aviso de batería baja se silencia durante la carga.
+- **Reducción de ruido neuronal:** nuevo modelo **NEURAL** en AUDIO, NR Model. Usa la red de voz de Cooee.SDR (VK3TR) y el modelo HamNoise para CW. Gasta cerca de un 27 % de CPU y 47 KB de memoria mientras está activo. Al arrancar FT8/FT4 o LRPT se desactiva solo, con un aviso. En la consola, `nrbench` mide su consumo.
+- Créditos y licencias de la red neuronal en `NOTICE.md`.
+
+## Novedades de la 0.4.0
 
 - **Mapa mundial:** se arrastra con el dedo y se amplía pellizcando con dos dedos. Además de la línea a la estación seleccionada, se ven líneas tenues a las estaciones recientes, y se muestra la bandera del país del llamado.
 - **FT8 / FT4:** al tocar la zona de decodificación se abre una ventana con los últimos 50 llamados. Al tocar uno se ve su detalle (hora, SNR, locator, distancia, rumbo) y se puede ver en el mapa. El botón CLEAR borra la lista.

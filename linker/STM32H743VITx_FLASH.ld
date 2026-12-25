@@ -51,6 +51,11 @@ SECTIONS
     . = . + _Min_Heap_Size; . = . + _Min_Stack_Size; . = ALIGN(8);
   } >DTCM
 
+  /* CPU-only working buffers in ITCM (code runs from flash, so this RAM was unused). No DMA but
+   * MDMA reaches ITCM: nothing a DMA reads or writes goes here. The first 64 bytes stay empty so
+   * no object sits at address 0 (a NULL pointer). NOLOAD: main() zeroes _sitcm.._eitcm first. */
+  .itcm_bss (NOLOAD) : { . = . + 64; . = ALIGN(8); _sitcm = .; *(.itcm_bss) *(.itcm_bss*) . = ALIGN(8); _eitcm = .; } >ITCM
+
   /* decoder working buffers (ft8_lib waterfall, rings) */
   .axisram (NOLOAD) : { . = ALIGN(4); *(.axisram) *(.axisram*) . = ALIGN(8); _heap_start = .; } >AXISRAM
   _heap_end = ORIGIN(AXISRAM) + LENGTH(AXISRAM);

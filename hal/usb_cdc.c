@@ -126,6 +126,9 @@ void usb_init(void)
                s_ready ? "started" : "INIT FAILED");
 }
 
+/* a USB host is attached and awake (enumerated, bus not suspended): it supplies 5 V */
+bool usb_host_active(void) { return s_ready && tud_mounted() && !tud_suspended(); }
+
 void usb_tick_1khz(void) { if (s_ready) NVIC_SetPendingIRQ(PUMP_IRQn); }
 
 void OTG_FS_IRQHandler(void) { tusb_int_handler(0, true); }
@@ -149,7 +152,7 @@ static void do_command(cmd_t c)
     case CMD_BADARG:  reply("missing or out-of-range value, type help\n"); break;
     case CMD_GAIN: case CMD_ATT: case CMD_LNA: case CMD_MIXER: case CMD_TUNE:
     case CMD_TONE: case CMD_SPK: case CMD_CODEC: case CMD_OUT: case CMD_PREAMP: case CMD_MODE: case CMD_UTC: case CMD_PRESEL:
-    case CMD_STATUS: case CMD_SAVE: case CMD_FRAM: case CMD_FRAMSCAN: case CMD_DEC: case CMD_MYCALL: case CMD_QTH: case CMD_MEM: case CMD_LRPT_SIM:
+    case CMD_STATUS: case CMD_SAVE: case CMD_FRAM: case CMD_FRAMSCAN: case CMD_DEC: case CMD_MYCALL: case CMD_QTH: case CMD_MEM: case CMD_LRPT_SIM: case CMD_NRBENCH:
         if (!enqueue(c, s_cmd.arg, s_cmd.arg2)) { reply("busy, try again\n"); break; }
         return;                                    /* the main loop applies it; prompt follows its log line */
     default: break;

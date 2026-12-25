@@ -335,7 +335,7 @@ static const char *const VBAT[]  = { "Standart", "Low" };
 static const char *const AGCN[]  = { "OFF", "FAST", "MEDIUM", "SLOW", "LONG" };
 static const char *const EQN[]   = { "OFF", "SOFT", "LIVE", "CLUB", "ROCK", "BASS", "JAZZ", "POP", "VOICE" };
 static const char *const THEMN[] = { "GALENA", "CLASSIC", "AMBER", "NEON", "DAY", "NIGHT" };   /* THEMES[] order */
-static const char *const NRM[]   = { "CLASSIC", "SUBTRACT", "LSA", "MINSTAT", "IMPULSE", "VOICE", "STOCK" };   /* AP_NRM_* */
+static const char *const NRM[]   = { "CLASSIC", "SUBTRACT", "LSA", "MINSTAT", "IMPULSE", "VOICE", "STOCK", "NEURAL" };   /* AP_NRM_* (NEURAL: the Cooee NR network, only in a build with HN=1) */
 static const char *const COLN[]  = { "RAINBOW", "GREEN", "GREY", "BLUE", "FIRE", "ICE", "PLASMA", "VIRIDIS",
                                      "MAGMA", "AMBER", "SPECTRUM", "NEON" };           /* spectrum.c palettes */
 static const char *const OVLN[]  = { "AUTO", "MANUAL" };
@@ -394,7 +394,7 @@ static const tile_t T_NOISE[] = {
     { "NB Config",   T_ENUM,   1, F(nb_config), 0, 5, 1, NBC, NULL, 0 },
     { "NR",          T_TOGGLE, 1, F(nr_on), 0, 1, 1, ONOFF, NULL, 0 },
     { "NR Threshold", T_INT,   1, F(nr_thresh), 1, 10, 1, NULL, "", 0 },
-    { "NR Model",    T_ENUM,   1, F(nr_model), 0, 6, 1, NRM, NULL, 0 },   /* volume knob while selected */
+    { "NR Model",    T_ENUM,   1, F(nr_model), 0, COOEE_HN ? 7 : 6, 1, NRM, NULL, 0 },   /* volume knob while selected */
     { "NR Mix",      T_INT,    2, F(nr_mix), 0, 10, 1, NULL, "x3%", 0 },     /* gives back part of the original audio: less "water" */
     { "Auto notch",  T_ENUM,   1, F(anf_mode), 0, 2, 1, ANFN, NULL, 0 },     /* removes steady tones / heterodynes by itself (not CW, not WFM) */
     { "Notch",       T_TOGGLE, 1, F(notch_on), 0, 1, 1, ONOFF, NULL, 0 },
@@ -1014,7 +1014,7 @@ static void draw_battery(int x, int y)
 {
     const unsigned cv = (ST->batt_mv + 5u) / 10u;        /* cell voltage in 0.01 V: no flicker below that */
     const int blink = ST->batt_low ? (int)((ST->now_ms / 500u) & 1u) + 1 : 0;      /* low / critical: the outline blinks red */
-    char b[24]; snprintf(b, sizeof b, "%d%d%u%d%d", ST->batt_pct, ST->charging, cv, ST->batt_low, blink);
+    char b[28]; snprintf(b, sizeof b, "%d%d%d%u%d%d", ST->batt_pct, ST->charging, ST->batt_full, cv, ST->batt_low, blink);
     if (!changed(E_BAT, b)) return;
     gfx_fill(x, y, 24, 14, BG);
     const gfx_color_t oc = blink == 2 ? RED : FG;
@@ -1022,11 +1022,18 @@ static void draw_battery(int x, int y)
     gfx_fill(x + 21, y + 4, 3, 6, oc);
     int p = ST->batt_pct < 0 ? 0 : ST->batt_pct > 100 ? 100 : ST->batt_pct;
     gfx_color_t c = p > 40 ? GREEN : p > 15 ? YELLOW : RED;
-    if (ST->batt_pct >= 0) gfx_fill(x + 2, y + 2, 17 * p / 100, 10, ST->charging ? CYAN : c);
+    if (ST->batt_full) { p = 100; c = GREEN; }
+    if (ST->batt_pct >= 0 || ST->batt_full) gfx_fill(x + 2, y + 2, 17 * p / 100, 10, ST->charging && !ST->batt_full ? CYAN : c);
+    if (ST->charging && !ST->batt_full) {                /* white lightning bolt in the middle of the icon */
+        static const uint8_t BOLT[7] = { 0x03, 0x06, 0x0c, 0x1f, 0x06, 0x0c, 0x18 };   /* 5 columns, bit 4 = left */
+        for (int r = 0; r < 7; ++r)
+            for (int k = 0; k < 5; ++k)
+                if (BOLT[r] & (1u << (4 - k))) gfx_fill(x + 8 + k, y + 3 + r, 1, 1, FG);
+    }
     /* the voltage, left of the icon ("4.05V", 5 cells of the tiny font; blank while unknown) */
     char v[8] = "";
     if (cv) snprintf(v, sizeof v, "%u.%02uV", cv / 100u, cv % 100u);
-    gfx_text_field(x - 3 - 5 * font_tiny.w, y, &font_tiny, v, 5, ST->charging ? CYAN : c, BG);
+    gfx_text_field(x - 3 - 5 * font_tiny.w, y, &font_tiny, v, 5, ST->batt_full ? GREEN : ST->charging ? CYAN : c, BG);
 }
 
 static void indicator(int e, int x, int w, const char *t, gfx_color_t fg, gfx_color_t border)
@@ -1046,7 +1053,7 @@ static void draw_top(void)
 #define IND(e, w, t, fg, br) do { s_ind_x[e] = x; s_ind_w[e] = (w); indicator(e, x, (w), t, fg, br); x += (w) + 2; } while (0)
     IND(E_SQL, 27, "SQL", S->sql_on ? RED : DIM, S->sql_on ? RED : GRID);
     IND(E_NB, 20, "NB", S->nb_on ? RED : DIM, S->nb_on ? RED : GRID);
-    IND(E_NR, 20, "NR", S->nr_on ? GREEN : DIM, S->nr_on ? GREEN : GRID);
+    IND(E_NR, 20, "NR", S->nr_on ? (S->nr_model == 7 ? CYAN : GREEN) : DIM, S->nr_on ? (S->nr_model == 7 ? CYAN : GREEN) : GRID);   /* cyan: NEURAL */
     static const char *const AGCI[] = { "AGC", "AGC-F", "AGC-M", "AGC-S", "AGC-L" };
     IND(E_AGC, 41, AGCI[S->agc_mode], S->agc_mode ? YELLOW : DIM, S->agc_mode ? YELLOW : GRID);
     IND(E_ANT, 27, "ANT", S->ant_hiz ? GREEN : DIM, S->ant_hiz ? GREEN : GRID);

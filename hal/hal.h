@@ -81,9 +81,13 @@ extern bool g_usb_audio;
 void     usb_audio_boot_check(void);       /* before usb_init: one-shot flag -> audio layout + IWDG */
 void     usb_audio_test_reboot(void);
 void     usb_audio_enable(void);
+bool     usb_host_active(void);             /* enumerated and not suspended: the host powers the bus */
 void     usb_audio_push(const int16_t *lr, uint32_t frames, const float *audio, uint32_t n);
 void     usb_audio_stats(uint32_t *iq_under, uint32_t *iq_over, uint32_t *au_under, uint32_t *au_over, bool *iq_on, bool *au_on);                      /* LSE running */
-void     board_power_off(void);             /* PC6 low: drops the 3.3 V hold (stock) */
+void     board_power_off(void);             /* 3.3 V rail off, then MCU Standby; wake on the power button (stock) */
+void     board_standby(void);               /* Standby now, wake-up pin 4 (PC13) armed */
+void     board_off_check(void);             /* boot: a watchdog wake-up after power-off goes back to Standby */
+const char *board_off_report(void);         /* boot log line after a power-off, or NULL */
 
 /* ---- DFU bootloader entry (hal/dfu_boot.c) ---- */
 void     dfu_boot_check(void);       /* first thing in main: PA1 held (or dfu_reboot) -> ROM DFU */

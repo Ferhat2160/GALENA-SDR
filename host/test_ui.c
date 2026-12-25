@@ -341,8 +341,10 @@ int main(void)
         ui_encoders(0, 1); CHECK(S.nr_model == 1, "NR Model +1 -> SUBTRACT (%d)", S.nr_model);
         ui_encoders(0, 4); CHECK(S.nr_model == 5, "NR Model +4 -> VOICE (%d)", S.nr_model);
         ui_encoders(0, 1); CHECK(S.nr_model == 6, "NR Model +1 -> STOCK (%d)", S.nr_model);
-        ui_encoders(0, 1); CHECK(S.nr_model == 0, "NR Model wraps STOCK -> CLASSIC (%d)", S.nr_model);
-        ui_encoders(0, -1); CHECK(S.nr_model == 6, "NR Model wraps CLASSIC -> STOCK (%d)", S.nr_model);
+        ui_encoders(0, 1); CHECK(S.nr_model == 7, "NR Model +1 -> NEURAL (%d)", S.nr_model);
+        ui_encoders(0, 1); CHECK(S.nr_model == 0, "NR Model wraps NEURAL -> CLASSIC (%d)", S.nr_model);
+        ui_encoders(0, -1); CHECK(S.nr_model == 7, "NR Model wraps CLASSIC -> NEURAL (%d)", S.nr_model);
+        ui_encoders(0, -1); CHECK(S.nr_model == 6, "NR Model -1 -> STOCK (%d)", S.nr_model);
         CHECK(S.nr_on == 1, "changing the model leaves NR on");
         ui_draw(); ppm("audio_nrmodel2");
         {   /* Auto notch (8), NR Mix (7), Noise preset (0) */
@@ -444,6 +446,15 @@ int main(void)
         CHECK(rect_sum(416, 4, 36, 14) == v399, "battery voltage steps of 0.01 V");
         ST.batt_mv = 0; ui_draw();
         CHECK(rect_sum(416, 4, 36, 14) == blank, "battery voltage cleared when unknown");
+        /* charging: a bolt in the icon and cyan; charged: full green, no bolt */
+        ST.batt_pct = 60; ST.batt_mv = 4052; ST.charging = false; ST.batt_full = false; ui_full_redraw(); ui_draw();
+        const uint32_t idle = rect_sum(454, 4, 24, 14);
+        ST.charging = true; ui_draw(); ppm("battery_charging");
+        const uint32_t chg = rect_sum(454, 4, 24, 14);
+        CHECK(chg != idle, "charging changes the battery icon");
+        ST.batt_full = true; ui_draw(); ppm("battery_full");
+        CHECK(rect_sum(454, 4, 24, 14) != chg, "charged looks different from charging");
+        ST.charging = false; ST.batt_full = false; ST.batt_pct = 70;
         ST.batt_mv = 4052; ui_full_redraw();
     }
 

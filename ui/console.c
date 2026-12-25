@@ -37,6 +37,7 @@ const char CONSOLE_HELP[] =
     "  tz H          clock shown on screen = UTC + H hours (-12..14), e.g. tz -5; tz = show\r\n"
     "  status        boot report again: FRAM, settings, RTC, battery, receiver\r\n"
     "  save          save the settings to FRAM now\r\n"
+    "  nrbench       time the neural noise-reduction network (2 s of hops)\r\n"
     "  fram ADDR     hex dump of 32 FRAM bytes (read only)\r\n"
     "  framscan      per 1 KB FRAM block: blank (00/ff) or used, highest used byte\r\n"
     "  usbaudio      restart once with USB audio (16 kHz audio + 160 kHz I/Q);\r\n"
@@ -259,6 +260,7 @@ static cmd_t parse(cline_t *c)
         if (eq(w, "dfu")) return CMD_DFU;
         if (eq(w, "status")) return CMD_STATUS;
         if (eq(w, "save")) return CMD_SAVE;
+        if (eq(w, "nrbench")) return CMD_NRBENCH;
         if (eq(w, "tz")) { c->arg = 100; return CMD_TZ; }
         if (eq(w, "sfi")) { c->arg = 0; return CMD_SFI; }
         if (eq(w, "framscan")) return CMD_FRAMSCAN;

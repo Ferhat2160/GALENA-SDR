@@ -51,8 +51,9 @@ typedef struct {                   /* live values the UI shows (owned by the app
     int      sync_state;           /* 0 unsynced, 1 acquiring, 2 locked */
     bool     clock_set;            /* the UTC time of day is known (RTC, CLOCK menu, make settime, RDS or FT8); the date may still be missing */
     int      batt_pct;             /* -1 unknown */
-    uint16_t batt_mv;              /* cell voltage in mV, smoothed over ~4 s; 0 unknown */
+    uint16_t batt_mv;              /* cell voltage in mV, about 0.5 s average; 0 unknown */
     bool     charging;
+    bool     batt_full;            /* charging and the cell is full */
     const ui_sat_t *sats;          /* UI_NSAT rows, NULL: none */
     uint8_t  sat_msg;              /* 0 ok, 1 no QTH, 2 clock not set */
     const llog_t *log;             /* listening log (NULL: none) */

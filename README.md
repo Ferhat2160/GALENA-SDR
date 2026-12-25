@@ -73,7 +73,7 @@ Imágenes generadas con el simulador de pantalla del repositorio (`host/test_ui`
 - AGC con modos rápido, medio, lento y largo, límite de AGC y ganancia manual.
 - Ecualizador con preajustes: suave, live, club, rock, bajos, jazz, pop y voz.
 - Supresor de impulsos (NB) con interpolación y umbral ajustable.
-- Reducción de ruido (NR) con **siete modelos**: clásico, sustracción, LSA, estadístico mínimo, impulsivo, voz y el original de fábrica.
+- Reducción de ruido (NR) con **ocho modelos**: clásico, sustracción, LSA, estadístico mínimo, impulsivo, voz, el original de fábrica y **NEURAL** (red neuronal de Cooee.SDR, VK3TR).
 - Notch automático y notch manual con frecuencia ajustable.
 - Preajustes de ruido que combinan los ajustes anteriores.
 - Reducción de EMI: baja la frecuencia de actualización de la pantalla cuando no hay actividad, para disminuir las interferencias que genera.
@@ -129,6 +129,8 @@ Imágenes generadas con el simulador de pantalla del repositorio (`host/test_ui`
 - Pulsación corta del botón de encendido: apaga o enciende la pantalla (la radio sigue funcionando).
 - Pulsación larga (1,5 s): **suspensión profunda** o apagado, a elegir en el ajuste *Power hold*.
 - Dos velocidades de CPU para ahorrar batería.
+- La suspensión profunda apaga la radio de verdad (unos 0,4 mA).
+- Icono de batería con rayo mientras carga por USB, y voltaje que se actualiza rápido.
 
 ## Cómo se usa
 
