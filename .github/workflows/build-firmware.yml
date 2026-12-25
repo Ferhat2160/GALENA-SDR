@@ -1,0 +1,31 @@
+name: Build GALENA Firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install ARM GCC toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi make python3
+
+      - name: Build firmware
+        run: make -j$(nproc)
+
+      - name: Upload malahit.bin
+        uses: actions/upload-artifact@v4
+        with:
+          name: galena-firmware-st7796
+          path: |
+            build/malahit.bin
+            build/malahit.hex
