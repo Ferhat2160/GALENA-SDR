@@ -1966,8 +1966,11 @@ int main(void)
             static charger_t chg;
             static unsigned batt_tick;
             uint16_t raw = battery_adc_read();
-            if (raw == 0xffff) { s_st.batt_pct = -1; s_st.batt_mv = 0; s_st.charging = s_st.batt_full = false; }
-            else {
+            static uint8_t bad_reads;
+            if (raw == 0xffff) {                          /* one failed read keeps the last value; 8 in a row = no battery reading */
+                if (++bad_reads >= 8) { s_st.batt_pct = -1; s_st.batt_mv = 0; s_st.charging = s_st.batt_full = false; }
+            } else {
+                bad_reads = 0;
                 const uint32_t mv = battery_mv(raw);
                 const bool was = chg.charging, wasf = chg.full;
                 s_st.batt_mv = (uint16_t)charger_update(&chg, mv, usb_host_active(), now_ms);

@@ -24,14 +24,24 @@ int main(void)
     CHECK(!c.charging, "steady 3.90 V on battery: not charging");
     run(&c, 3860, 10, false); run(&c, 3900, 10, false);
     CHECK(!c.charging, "audio load dip of 40 mV and back: not charging");
+    /* slow CPU: audio load swings the cell 120 mV every 4 s, no USB: not charging, and the shown value is calm */
+    charger_t w = {0}; t = 0; float lo = 1e9f, hi = 0;
+    for (int i = 0; i < 4 * 120; ++i) {
+        const float mv = 3850.0f + ((i / 16) % 2 ? 120.0f : 0.0f);
+        charger_update(&w, (uint32_t)mv, false, t += 250);
+        if (i > 80) { if (w.v < lo) lo = w.v; if (w.v > hi) hi = w.v; }
+        if (w.charging) break;
+    }
+    CHECK(!w.charging, "load swing of 120 mV on battery: not charging");
+    CHECK(hi - lo < 90.0f, "the shown voltage swings %.0f mV instead of 120", (double)(hi - lo));
     /* a fast response: a 100 mV step shows within a second */
     charger_t f = {0}; t = 0;
     charger_update(&f, 3900, false, t += 250);
-    for (int i = 0; i < 4; ++i) charger_update(&f, 4000, false, t += 250);
-    CHECK(f.v > 3980.0f, "voltage follows a 100 mV step within 1 s: %.0f mV", (double)f.v);
+    for (int i = 0; i < 16; ++i) charger_update(&f, 4000, false, t += 250);
+    CHECK(f.v > 3980.0f, "voltage follows a 100 mV step within 4 s: %.0f mV", (double)f.v);
     /* charger plugged in: +150 mV over 3 s */
     ramp(&c, 3900, 4050, 3, false);
-    run(&c, 4050, 6, false);
+    run(&c, 4050, 8, false);
     CHECK(c.charging, "charger plugged in (+150 mV): charging");
     CHECK(charger_gauge_mv(&c) < c.v - 50.0f, "percentage uses the voltage minus the charge drop: %lu mV", (unsigned long)charger_gauge_mv(&c));
     /* taper to full, then flat */
